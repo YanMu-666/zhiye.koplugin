@@ -1,0 +1,44 @@
+[
+  {
+    "file": "poster-release.png",
+    "width": 1086,
+    "height": 1448,
+    "sha256": "a740d189acaa96585de4666b8131d477a54ced000b883029b62f951e6fc2165f"
+  },
+  {
+    "file": "poster-logic.png",
+    "width": 1086,
+    "height": 1448,
+    "sha256": "c3ea187814c4de1f13455c18d972b948996eb584a7b8dc245ed5ce9da2ed56b8"
+  },
+  {
+    "file": "screenshot-graph-alternate.png",
+    "width": 1264,
+    "height": 1680,
+    "sha256": "76239a8451ed83e2102aaa112f4be83e93b09c5507c82d5fd97e6e5ca5346199"
+  },
+  {
+    "file": "screenshot-graph-full.png",
+    "width": 1264,
+    "height": 1680,
+    "sha256": "78b2548ceb052019b3c711e41f94c4b66fde26a5b90c324fbeff4e5efeb8096f"
+  },
+  {
+    "file": "screenshot-graph-step.png",
+    "width": 1264,
+    "height": 1680,
+    "sha256": "c03de568582d90ee30966a3373482b8453c68807ffdb2693a809d0b64235fbde"
+  },
+  {
+    "file": "screenshot-range.png",
+    "width": 1264,
+    "height": 1680,
+    "sha256": "4658047d8389567c34e6689d9f4f4b585f6d5e5b6ac0245da6127e8e31915e60"
+  },
+  {
+    "file": "screenshot-tools.png",
+    "width": 1264,
+    "height": 1680,
+    "sha256": "2dacaade0f3a1b641f76f66a6fad0fabc16c8a180bdfa02d9904c363c39d2f8c"
+  }
+]

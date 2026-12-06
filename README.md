@@ -7,6 +7,22 @@
 
 **当前版本：0.5.0。需要 KOReader ≥ 2026.07、月读 Moon ≥ 0.8.10。** 这是依赖月读的独立功能扩展，不提供书源或书籍。
 
+## 界面与宣传图
+
+<p><a href="docs/media/v0.5.0/poster-release.png"><img src="docs/media/v0.5.0/poster-release.png" width="360" alt="知页 v0.5.0 概念宣传海报"></a></p>
+
+上方为概念宣传海报；下方为真实设备截图，未重绘界面。截图包含发布前设备验证时的留存画面，对应功能沿用于 0.5.0。
+
+| 阅读工具入口 | 目录勾选分析范围 |
+| --- | --- |
+| ![阅读工具入口](docs/media/v0.5.0/screenshot-tools.png) | ![章节多选](docs/media/v0.5.0/screenshot-range.png) |
+
+| 完整逻辑图 | 同一张图的逐步展开 |
+| --- | --- |
+| ![完整逻辑图](docs/media/v0.5.0/screenshot-graph-full.png) | ![固定位置逐步展开](docs/media/v0.5.0/screenshot-graph-step.png) |
+
+[查看全部 7 张原图与配文](docs/media/v0.5.0/README.md) · [下载宣传素材包](https://github.com/YanMu-666/zhiye.koplugin/releases/download/v0.5.0/zhiye-media-v0.5.0.zip)（非插件安装包）
+
 ## 安装
 
 1. 先安装 [KOReader](https://github.com/koreader/koreader) 和 [月读](https://moon.ankio.net/manual/start/install)。

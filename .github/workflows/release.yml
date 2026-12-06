@@ -1,0 +1,29 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: AnkioTomas/moon
+          ref: 11a0e673ac8d3aa4d3ce8923b7371548a2153d29
+          path: .deps/moon
+          sparse-checkout: |
+            book.koplugin
+            tests
+      - run: sudo apt-get update && sudo apt-get install -y luajit libsqlite3-0
+      - run: ./tests/run.sh
+      - run: python3 tools/package.py "$RELEASE_TAG"
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+      - name: Publish validated package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" dist/*.zip dist/*.sha256 --verify-tag --title "知页 $RELEASE_TAG" --notes-file CHANGELOG.md

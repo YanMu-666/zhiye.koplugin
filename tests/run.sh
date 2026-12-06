@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+export ZHIYE_PLUGIN="$ROOT/zhiye.koplugin"
+MOON_DIR=${MOON_DIR:-$ROOT/.deps/moon}
+if [ ! -f "$MOON_DIR/tests/run.sh" ]; then
+    echo "Set MOON_DIR to a Moon checkout (tested: v0.8.10). See docs/DEVELOPMENT.md." >&2
+    exit 1
+fi
+export KO_HOME="${KO_HOME:-$ROOT/.test-data}"
+python3 "$ROOT/tools/package.py"
+exec bash "$MOON_DIR/tests/run.sh" "$ROOT/tests/preview_spec.lua" "$ROOT/tests/v02_spec.lua" "$ROOT/tests/canvas_spec.lua" "$ROOT/tests/generation_spec.lua" "$ROOT/tests/release_spec.lua" "$ROOT/tests/package_spec.lua"

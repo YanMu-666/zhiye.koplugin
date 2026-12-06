@@ -1,0 +1,229 @@
+{
+  "links": [
+    {
+      "from": "n1",
+      "label": "因果关系",
+      "relation": "因果",
+      "to": "n3"
+    },
+    {
+      "from": "n3",
+      "label": "因果关系",
+      "relation": "因果",
+      "to": "n4"
+    },
+    {
+      "from": "n4",
+      "label": "解释关系",
+      "relation": "解释",
+      "to": "n7"
+    },
+    {
+      "from": "n2",
+      "label": "相关关系",
+      "relation": "相关",
+      "to": "n8"
+    },
+    {
+      "from": "n4",
+      "label": "相关关系",
+      "relation": "相关",
+      "to": "n8"
+    }
+  ],
+  "nodes": [
+    {
+      "origin": "作者主张",
+      "id": "n1",
+      "text": "命题 n1",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n2",
+      "text": "命题 n2",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n3",
+      "text": "命题 n3",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n4",
+      "text": "命题 n4",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n5",
+      "text": "命题 n5",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n6",
+      "text": "命题 n6",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n7",
+      "text": "命题 n7",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "origin": "作者主张",
+      "id": "n8",
+      "text": "命题 n8",
+      "detail": "用于排版的固定命题",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    }
+  ],
+  "note": "八节点多关系排版夹具",
+  "arguments": [
+    {
+      "premises": [
+        "n5",
+        "n6"
+      ],
+      "explanation": "固定推断说明",
+      "method": "归纳",
+      "id": "a1",
+      "status": "作者认可",
+      "mode": "独立支持",
+      "form": "归纳概括",
+      "conclusion": "n2",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "premises": [
+        "n1"
+      ],
+      "explanation": "固定推断说明",
+      "method": "因果解释",
+      "id": "a2",
+      "status": "作者认可",
+      "mode": "独立支持",
+      "form": "因果解释",
+      "conclusion": "n2",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "premises": [
+        "n1",
+        "n3"
+      ],
+      "explanation": "固定推断说明",
+      "method": "因果解释",
+      "id": "a3",
+      "status": "作者认可",
+      "mode": "共同前提",
+      "form": "因果解释",
+      "conclusion": "n4",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "premises": [
+        "n3",
+        "n4"
+      ],
+      "explanation": "固定推断说明",
+      "method": "因果解释",
+      "id": "a4",
+      "status": "作者认可",
+      "mode": "共同前提",
+      "form": "因果解释",
+      "conclusion": "n7",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    },
+    {
+      "premises": [
+        "n2",
+        "n4"
+      ],
+      "explanation": "固定推断说明",
+      "method": "未说明",
+      "id": "a5",
+      "status": "作者认可",
+      "mode": "共同前提",
+      "form": "未说明",
+      "conclusion": "n8",
+      "evidence": [
+        {
+          "source": "p1",
+          "quote": "固定原文"
+        }
+      ]
+    }
+  ]
+}

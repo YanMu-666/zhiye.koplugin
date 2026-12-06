@@ -13,6 +13,16 @@
 
 上方为概念宣传海报；下方为真实设备截图，未重绘界面。截图包含发布前设备验证时的留存画面，对应功能沿用于 0.5.0。
 
+### 阅读理解与概念总结
+
+阅读理解卡梳理作者观点与论证过程；概念卡保留作者在此处的含义及原文引用。以下两张于 2026-12-06 从设备上打开已有阅读卡后直接截图，没有重新生成分析结果。
+
+| 阅读理解卡 | 概念总结卡 |
+| --- | --- |
+| ![阅读理解卡：作者说了什么、如何说明](docs/media/v0.5.0/screenshot-reading.png) | ![概念总结卡：概念含义与原文引用](docs/media/v0.5.0/screenshot-concepts.png) |
+
+### 选择范围与逐步逻辑图
+
 | 阅读工具入口 | 目录勾选分析范围 |
 | --- | --- |
 | ![阅读工具入口](docs/media/v0.5.0/screenshot-tools.png) | ![章节多选](docs/media/v0.5.0/screenshot-range.png) |
@@ -21,7 +31,7 @@
 | --- | --- |
 | ![完整逻辑图](docs/media/v0.5.0/screenshot-graph-full.png) | ![固定位置逐步展开](docs/media/v0.5.0/screenshot-graph-step.png) |
 
-[查看全部 7 张原图与配文](docs/media/v0.5.0/README.md) · [下载宣传素材包](https://github.com/YanMu-666/zhiye.koplugin/releases/download/v0.5.0/zhiye-media-v0.5.0.zip)（非插件安装包）
+[查看全部 9 张原图与配文](docs/media/v0.5.0/README.md) · [下载宣传素材包](https://github.com/YanMu-666/zhiye.koplugin/releases/download/v0.5.0/zhiye-media-v0.5.0.zip)（非插件安装包）
 
 ## 安装
 

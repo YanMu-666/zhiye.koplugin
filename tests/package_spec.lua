@@ -6,6 +6,11 @@ local root=plugin:match('^(.*)/zhiye%.koplugin$')
 local meta=dofile(plugin..'/_meta.lua')
 local archive=root..'/dist/zhiye.koplugin-v'..meta.version..'.zip'
 local function quote(s) return "'"..s:gsub("'", "'\\''").."'" end
+-- LuaJIT builds may enable Lua 5.2 os.execute return conventions.
+local function execute(cmd)
+    local status = os.execute(cmd)
+    return status == 0 or status == true
+end
 local function read(path) local f=assert(io.open(path,'rb'));local s=f:read('*a');f:close();return s end
 local helper='python3 '..quote(root..'/tests/zip_adapter.py')
 local Reader={}
@@ -19,14 +24,14 @@ function Reader:open(path)
 end
 function Reader:iterate() local i=0;return function() i=i+1;return self.entries[i] end end
 function Reader:extractToPath(path,dest)
-    return os.execute(helper..' extract '..quote(self.archive)..' '..quote(path)..' '..quote(dest))==0
+    return execute(helper..' extract '..quote(self.archive)..' '..quote(path)..' '..quote(dest))
 end
 function Reader:close() end
 package.loaded['ffi/archiver']={Reader=Reader}
 local Install=require('utils.plugin_install')
 local tmp=Config.dir()..'/release-install'
 assert(require('utils.fs').removeTree(tmp))
-assert(os.execute('mkdir -p '..quote(tmp..'/plugins/book.koplugin')..' '..quote(tmp..'/zhiye/cards'))==0)
+assert(execute('mkdir -p '..quote(tmp..'/plugins/book.koplugin')..' '..quote(tmp..'/zhiye/cards')))
 local function write(path,s) local f=assert(io.open(path,'w'));assert(f:write(s));f:close() end
 write(tmp..'/plugins/book.koplugin/untouched','host')
 write(tmp..'/zhiye/cards/fixture.json','synthetic user card')

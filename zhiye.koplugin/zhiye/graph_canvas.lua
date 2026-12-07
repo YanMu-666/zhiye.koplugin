@@ -134,6 +134,7 @@ function Canvas:draw(bb,x,y)
     if self.card.analysis_partial then
         status="部分结果 · "..#self.card.analysis_partial.omitted.." 组未绘制，见「关系」"
             ..(self.stepping and (" · 第 "..self.step.."/"..self.graph.steps.." 步") or "")
+        if label_notice then status=status.."\n"..label_notice end
         label_notice=nil
     end
     text(bb,label_notice or status,x+14,y+self.bar+8,w-28,self.bar-10,self.font*0.85)

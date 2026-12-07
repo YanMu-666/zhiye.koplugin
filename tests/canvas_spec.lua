@@ -322,4 +322,24 @@ test('C71 partial status persists throughout progressive reveal',function()
  package.loaded['ui/widget/textboxwidget'].new=old
 end)
 
+test('C72 partial crowded graph retains critical fallback warning',function()
+ local a={nodes={},arguments={},links={},note='Synthetic review note'}
+ for i=1,8 do a.nodes[i]={id='n'..i,text='命题'..i,detail='测试命题',origin='作者主张',evidence={{source='p1',quote='原文'}}} end
+ for i,p in ipairs({{5,7},{2,8},{5,7},{6,8},{3,7},{6,6}}) do
+  a.arguments[i]={id='a'..i,premises={'n'..p[1]},conclusion='n'..p[2],mode='独立支持',status=i%2==1 and '有缺口' or '作者批评',method='未说明',form='未说明',explanation='测试推导',evidence={{source='p1',quote='原文'}}}
+ end
+ for _,p in ipairs({{1,5,'限定'},{6,7,'反驳'},{3,7,'相关'},{2,1,'解释'},{2,3,'限定'},{3,8,'反驳'},{7,3,'相关'},{7,1,'解释'}}) do
+  a.links[#a.links+1]={from='n'..p[1],to='n'..p[2],relation=p[3],label='补充说明'}
+ end
+ local cc=M.copy(c);cc.analysis,_,_,cc.analysis_partial=X.partialGraph(a,cc)
+ yes(cc.analysis);yes(M.valid(cc));A.eq(#cc.analysis.arguments,5)
+ local v=Canvas:new{card=cc};local notice,n=v:labelNotice();yes(n>0);yes(notice:find('批评/缺口',1,true))
+ local old=package.loaded['ui/widget/textboxwidget'].new;local texts={}
+ package.loaded['ui/widget/textboxwidget'].new=function(_,o) texts[#texts+1]=o.text;return fakeText(nil,o) end
+ v:draw({paintRect=function() end,paintBorder=function() end,blitFrom=function() end},0,0)
+ package.loaded['ui/widget/textboxwidget'].new=old
+ local rendered=table.concat(texts,'\n')
+ yes(rendered:find('条连线标签见',1,true));yes(rendered:find('批评/缺口',1,true));yes(rendered:find('1 组未绘制',1,true))
+end)
 print('CANVAS CASES '..cases)
+

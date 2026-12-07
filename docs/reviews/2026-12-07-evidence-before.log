@@ -1,0 +1,14 @@
+  FAIL
+...Projects/zhiye.koplugin/tests/evidence_recovery_spec.lua:30: attempt to call field 'recoverEvidence' (a nil value)
+stack traceback:
+	...Projects/zhiye.koplugin/tests/evidence_recovery_spec.lua:30: in function 'fn'
+	...Projects/zhiye.koplugin/tests/evidence_recovery_spec.lua:8: in function 'test'
+	...Projects/zhiye.koplugin/tests/evidence_recovery_spec.lua:28: in function 'chunk'
+	tests/run.lua:253: in function <tests/run.lua:252>
+	[C]: in function 'xpcall'
+	tests/run.lua:252: in main chunk
+	[C]: at 0x01021e0c0c
+→ /Users/frank/Projects/zhiye.koplugin/tests/evidence_recovery_spec.lua
+
+
+0 passed, 0 skipped, 1 failed (0 assertions)

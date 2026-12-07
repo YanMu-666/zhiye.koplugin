@@ -1,0 +1,25 @@
+→ /Users/frank/Projects/zhiye.koplugin/tests/evidence_recovery_spec.lua
+PASS R1 adjacent previous paragraph recovers on a copy
+PASS R1 adjacent next paragraph recovery
+PASS R1 valid evidence stays unchanged without correction metadata
+PASS R1 strict prepare and validate never remap on their own
+PASS R2 duplicate quote in separate paragraphs is ambiguous
+PASS R2 duplicate quote inside one paragraph is ambiguous
+PASS R2 overlapping repeated quote also counts as ambiguous
+PASS R2 valid but repeated evidence is not unnecessarily rewritten
+PASS R2 paraphrase negation punctuation and stitched text refuse
+PASS R2 recovery does not trim quote to force a neighboring match
+PASS R3 same title across separate sections still cannot cross
+PASS R3 distant and unknown paragraph identifiers refuse
+PASS R3 Unicode threshold uses characters rather than bytes
+PASS R3 blank lines preserve existing paragraph numbering
+PASS R4 mixed recoverable and unrepairable references reject atomically
+PASS R4 structure error after corrected evidence still rejects atomically
+PASS R4 structure error before evidence is never repaired
+PASS R4 graph nodes and arguments corrected with precise audit paths
+PASS R4 recovered result exposes its marker in text and Markdown
+EVIDENCE RECOVERY CASES 19
+  ok (177 assertions)
+
+
+1 passed, 0 skipped, 0 failed (177 assertions)

@@ -6,6 +6,8 @@ V.css=[[body{color:#000;background:#fff;line-height:1.48;} h1{font-size:120%;fon
 function V.content(c)
     local M=require('zhiye.model')
     local out={'<html><body><h1>'..esc(c.book)..'</h1><div class="meta">'..esc(c.chapter or '选段')..' · AI 参考</div>'}
+    local note=M.recoveryNote(c)
+    if note then out[#out+1]=p(note) end
     local result=c.kind and c.analysis or c.ai
     if not result then
         out[#out+1]='<h2>准备好了</h2>'..p('点击生成，分析所选范围。原文可在「更多 → 查看原文」核对。')

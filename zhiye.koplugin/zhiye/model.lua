@@ -68,6 +68,17 @@ function M.valid(c)
             prev=i
         end
     end
+    if c.analysis_recovery~=nil then
+        local r=c.analysis_recovery
+        if type(r)~="table" or r.version~=1 or type(r.original_result)~="table"
+            or type(r.corrections)~="table" or #r.corrections<1 or #r.corrections>56 then return false end
+        for _,v in ipairs(r.corrections) do
+            if type(v)~="table" or type(v.path)~="string" or #v.path>200
+                or type(v.from)~="string" or type(v.to)~="string" then return false end
+            local a,b=v.from:match("^p([1-9]%d*)$"),v.to:match("^p([1-9]%d*)$")
+            if not a or not b or math.abs(tonumber(a)-tonumber(b))~=1 then return false end
+        end
+    end
     if c.analysis_history~=nil and type(c.analysis_history)~="table" then return false end
     if c.analysis~=nil and not require("zhiye.analysis").validate(c.kind,c.analysis,c) then return false end
     if c.ai ~= nil and not M.analysis(c.ai) then return false end
@@ -122,6 +133,11 @@ function M.messages(c)
     }
 end
 -- Keep long source snapshots out of widgets/exports, but retain them for analysis.
+function M.recoveryNote(c)
+    local r=c.analysis and c.analysis_recovery
+    if not r or type(r.corrections)~="table" or #r.corrections==0 then return nil end
+    return "原文核对：已校正 "..#r.corrections.." 处相邻段号；引文文字未改动。详情见「更多 → 引用校正记录」。"
+end
 function M.longSource(c)
     return (c.scope=="range" or c.scope=="chapter") and #(c.quote or "")>12000
 end

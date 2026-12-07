@@ -56,7 +56,7 @@ function U.capture(ui, text)
 end
 
 function U.openSnapshot(c, kind)
-    c=M.copy(c);if c.kind~=kind then c.thought="";c.reason="";c.stance="未表态" end;c.kind=kind;c.ai=nil;c.analysis=nil;c.id=hash(c)
+    c=M.copy(c);if c.kind~=kind then c.thought="";c.reason="";c.stance="未表态" end;c.kind=kind;c.ai=nil;c.analysis=nil;c.analysis_recovery=nil;c.id=hash(c)
     local old,err=Store.get(c.id)
     if err then toast(err);return end
     return U.openCard(drafts[c.id] or old or c)
@@ -229,10 +229,17 @@ function U.analyze(c, done)
     local function finish(value,err)
         if cancelled then return end
         loading:close()
-        local result, invalid,issue
+        local result, invalid,issue,recovery
         if c.kind then
             local Analysis=require("zhiye.analysis")
             result,invalid,issue=Analysis.validate(c.kind,Analysis.prepare(c.kind,value,c),c,true)
+            if not err and not result and issue and issue.code=="quote_mismatch" then
+                local corrections
+                result,invalid,issue,corrections=Analysis.recoverEvidence(c.kind,value,c)
+                if result and corrections and #corrections>0 then
+                    recovery={version=1,at=os.time(),corrections=corrections,original_result=M.copy(value)}
+                end
+            end
         else result,invalid=M.analysis(value,true) end
         if not result then
             local note="\n\n本次结果未采用，原卡片与个人笔记保留。"
@@ -243,7 +250,7 @@ function U.analyze(c, done)
             failure("生成未完成",tostring(err or invalid)..note,err and "generation_request_or_decode" or "generation_validation",issue)
             return
         end
-        if c.kind then c.analysis=result else c.ai=result end; c.ai_generated_at = os.time()
+        if c.kind then c.analysis=result;c.analysis_recovery=recovery else c.ai=result end; c.ai_generated_at = os.time()
         if done then done() end
     end
     local messages
@@ -309,6 +316,15 @@ function U.more(c,refresh)
         {text=(c.scope=="range" or c.scope=="chapter") and "查看范围" or "查看原文",callback=function() viewer{title="原文 · "..(c.chapter or c.book),text=M.sourcePreview(c)}:show() end},
         {text="我的阅读卡",callback=function() U.library() end},
     }
+    if c.analysis and c.analysis_recovery then
+        items[#items+1]={text="引用校正记录",callback=function()
+            local lines={M.recoveryNote(c),"仅修正同一原文分节内相邻段落的唯一逐字引文；没有重新调用AI。"}
+            for _,v in ipairs(c.analysis_recovery.corrections) do
+                lines[#lines+1]=v.path.."："..v.from.." → "..v.to
+            end
+            viewer{title="引用校正记录",text=table.concat(lines,"\n\n")}:show()
+        end}
+    end
     if not c.kind then
         items[#items+1]={text="用此范围总结概念",callback=function() U.openSnapshot(c,"concepts") end}
         items[#items+1]={text="用此范围绘制逻辑图",callback=function() U.openSnapshot(c,"graph") end}

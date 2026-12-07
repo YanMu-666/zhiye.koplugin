@@ -232,7 +232,14 @@ status评价的是本组premises→conclusion这条推断本身。作者批评�
 输出前做结构自检：共同前提必须至少2个不同premises；只有1条理由应为独立支持。不要为了节点都连上而造推断。原文直接规定/定义的规则应直接作为前提，不需从另一句话“推导”该规则；作者给定新的充分条件不是从旧必要条件推出，不能凭空批评为有缺口。词义辨析可以没有arguments，仅用解释/限定表达；同义改写不构成新的推断。箭头表示推论时绝不能写因果。优先覆盖开头主张、关键支撑与结尾，避免只抽第一段。]]
 function A.messages(kind,c)
     local lines={ '书名：'..(c.book or ''),'范围：'..(c.chapter or '选段'),'原文段落：' }
-    for _,p in ipairs(A.sources(c)) do lines[#lines+1]='出处位置（仅标签，不作为引用）：'..p.title..'\n['..p.id..'] 原文开始\n'..p.text..'\n原文结束' end
+    local previous_title
+    for _,p in ipairs(A.sources(c)) do
+        if p.title~=previous_title then
+            lines[#lines+1]='出处位置（仅标签，不作为引用）：'..p.title
+            previous_title=p.title
+        end
+        lines[#lines+1]='['..p.id..'] 原文开始\n'..p.text..'\n原文结束'
+    end
     return {{role='system',content=common..'\n'..(kind=='concepts' and concepts or graph)}, {role='user',content=table.concat(lines,'\n\n')}}
 end
 function A.reviewMessages(c,draft)
@@ -278,7 +285,7 @@ function A.body(c)
     return table.concat(out,'\n\n')
 end
 function A.markdown(c)
-    local s='# 知页 · '..(c.kind=='concepts' and '概念总结' or '逻辑图')..'\n\n'..A.body(c)..'\n\n## 原文快照\n\n'..c.quote
+    local s='# 知页 · '..(c.kind=='concepts' and '概念总结' or '逻辑图')..'\n\n'..A.body(c)..'\n\n## 原文范围\n\n'..require('zhiye.model').sourcePreview(c)
     if c.kind=='graph' and c.analysis then
         local function esc(t) return t:gsub('&','&amp;'):gsub('"','&quot;'):gsub('<','&lt;'):gsub('>','&gt;'):gsub('\n',' ') end
         local lines={'flowchart TD'}

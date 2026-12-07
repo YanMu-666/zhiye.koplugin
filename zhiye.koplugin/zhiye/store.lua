@@ -62,7 +62,7 @@ function S.save(card)
     if ok then card.created_at, card.updated_at = c.created_at, c.updated_at end
     return ok, err
 end
-function S.list(query)
+function S.list(query, summaryOnly)
     local dir = S.root() .. "/cards"
     local lfs = require("libs/libkoreader-lfs")
     if lfs.attributes(dir, "mode") ~= "directory" then return {}, 0 end
@@ -73,7 +73,14 @@ function S.list(query)
         if id and #id == 32 then
             local c = S.get(id)
             if c then
-                if query == "" or (c.book .. "\n" .. c.quote .. "\n" .. c.thought):lower():find(query, 1, true) then cards[#cards + 1] = c end
+                if query == "" or (c.book .. "\n" .. c.quote .. "\n" .. c.thought):lower():find(query, 1, true) then
+                    if summaryOnly then
+                        local brief={}
+                        for _,k in ipairs({'id','kind','scope','book','chapter','stance','updated_at','demo'}) do brief[k]=c[k] end
+                        brief.quote=require('utils.text').truncateUtf8(c.quote,90)
+                        cards[#cards+1]=brief
+                    else cards[#cards+1]=c end
+                end
             else damaged = damaged + 1 end
         end
     end
@@ -94,7 +101,7 @@ end
 function S.recordFailure(card,value,issue)
     local snapshot={version=1,at=os.time(),kind=card.kind,issue=issue,result=value,card={}}
     for _,k in ipairs({'id','version','kind','scope','book','chapter','quote','sections','source_id','stable_id',
-        'path','chapter_idx','range_start','range_end','range_ids','selected_indices','pos0','pos1','page'}) do
+        'path','chapter_idx','range_start','range_end','range_ids','selected_indices','selected_nodes','pos0','pos1','page'}) do
         snapshot.card[k]=M.copy(card[k])
     end
     local ok,content=pcall(require('json').encode,snapshot)

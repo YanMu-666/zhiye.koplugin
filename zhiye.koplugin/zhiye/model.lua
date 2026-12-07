@@ -16,6 +16,7 @@ function M.key(c)
             v=tostring(v);parts[#parts+1]=#v..":"..v
         end
         if c.range_ids then for _,v in ipairs(c.range_ids) do parts[#parts+1]=#v..":"..v end end
+        if c.selected_nodes then parts[#parts+1]='nodes:'..table.concat(c.selected_nodes,',') end
         if c.selected_indices then parts[#parts+1]='selected:'..table.concat(c.selected_indices,',') end
         return table.concat(parts,"|")
     end
@@ -54,9 +55,17 @@ function M.valid(c)
         for _,id in ipairs(c.range_ids) do if type(id)~="string" then return false end end
         for _,section in ipairs(c.sections) do if type(section)~="table" or type(section.text)~="string" or type(section.title)~="string" then return false end end
         if c.selected_indices~=nil then
-            if type(c.selected_indices)~="table" or #c.selected_indices==0 or #c.selected_indices>24 then return false end
+            if type(c.selected_indices)~="table" or #c.selected_indices==0 or #c.selected_indices>require("zhiye.chapter").max_entries then return false end
             local prev=0
             for _,i in ipairs(c.selected_indices) do if type(i)~="number" or i%1~=0 or i<=prev or i<c.range_start or i>c.range_end then return false end;prev=i end
+        end
+    end
+    if c.selected_nodes~=nil then
+        if type(c.selected_nodes)~="table" or #c.selected_nodes==0 or #c.selected_nodes>require("zhiye.chapter").max_entries then return false end
+        local prev=0
+        for _,i in ipairs(c.selected_nodes) do
+            if type(i)~="number" or i%1~=0 or i<=prev then return false end
+            prev=i
         end
     end
     if c.analysis_history~=nil and type(c.analysis_history)~="table" then return false end
@@ -112,13 +121,24 @@ function M.messages(c)
         { role = "user", content = "书名（仅作标签）：" .. (c.book or "未知") .. "\n章节：" .. (c.chapter or "") .. "\n范围：" .. scope .. "\n原文开始\n" .. c.quote .. "\n原文结束" },
     }
 end
+-- Keep long source snapshots out of widgets/exports, but retain them for analysis.
+function M.longSource(c)
+    return (c.scope=="range" or c.scope=="chapter") and #(c.quote or "")>12000
+end
+function M.sourcePreview(c)
+    if not M.longSource(c) then return c.quote end
+    return "《"..(c.book or "").."》\n分析范围："..(c.chapter or "")
+        ..string.format("\n正文：%.1f KiB（UTF-8）",#c.quote/1024)
+        .."\n\n完整原文已保留用于分析和引用核对；此处仅显示章节范围。"
+        .."\n范围越大，生成时间与输入费用通常越高；模型上下文容量由当前服务商决定。"
+end
 function M.body(c)
     if c.kind then return require("zhiye.analysis").body(c).."\n\n我的理解\n"..(c.thought or "")..(c.kind=="concepts" and "" or "\n\n我的立场："..(c.stance or "未表态")) end
     local a = c.ai
     local out = {
         "《" .. c.book .. "》" .. (M.trim(c.chapter) ~= "" and (" · " .. c.chapter) or ""),
         (c.scope == "chapter" or c.scope == "range") and ((c.scope == "range" and "所选范围完整文字" or "本章完整文字") .. " · " .. select(2, c.quote:gsub("[^\128-\191]", "")) .. " 字符 · 含未读部分") or c.demo and "原创演示材料 · 非书中引文" or ("选段记录" .. (c.page and (" · " .. (c.page_scope or "采录页") .. " " .. c.page) or "")),
-        (c.scope == "chapter" or c.scope == "range") and ("\n完整文字已载入，未做截断。原文见「更多 → 查看原文」。" .. (c.has_images and "\n本章含图片；图片内容未识别，分析仅覆盖文字。" or "")) or ("\n原文\n" .. c.quote),
+        (c.scope == "chapter" or c.scope == "range") and ("\n完整文字已载入，未做截断。范围信息见「更多 → 查看范围」。" .. (c.has_images and "\n本章含图片；图片内容未识别，分析仅覆盖文字。" or "")) or ("\n原文\n" .. c.quote),
     }
     if a then
         out[#out + 1] = "\nAI 参考 · 请对照原文\n\n作者说了什么\n" .. a.claim
@@ -140,7 +160,7 @@ function M.markdown(c)
     local function block(s) return "> " .. clean(s):gsub("\n", "\n> ") end
     local out = { "# 知页阅读卡", "", "- 书籍：" .. clean(c.book), "- 章节：" .. clean(c.chapter),
         "- 记录 ID：" .. c.id, "- 范围：" .. (c.scope == "range" and ("目录范围："..c.chapter) or c.scope == "chapter" and "本章完整文字（图片未识别）" or c.demo and "原创演示" or "选段"),
-        "- 页码（采录时）：" .. clean(c.page), "", "## 原文", "", block(c.quote), "", "## AI 参考", "" }
+        "- 页码（采录时）：" .. clean(c.page), "", "## 原文", "", block(M.sourcePreview(c)), "", "## AI 参考", "" }
     if c.ai then
         for _, pair in ipairs({ { "作者说了什么", "claim" }, { "如何说明", "reason" }, { "逻辑推广 · AI 延伸", "transfer" }, { "想一想", "question" } }) do
             out[#out + 1] = "### " .. pair[1] .. "\n\n" .. block(c.ai[pair[2]] or (pair[2] == "transfer" and "尚未生成逻辑推广。" or "")) .. "\n"

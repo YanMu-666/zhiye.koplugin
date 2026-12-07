@@ -106,13 +106,17 @@ end
 R.load=function(_,i,j,cb) loaded[#loaded+1]={i,j};cb(fakeCard(i,j));return {cancel=function() end} end
 for i,v in ipairs(ctx.toc) do v.idx=i end
 local result,err
-local function collect(sel) result=nil;err=nil;loaded={};R.loadSelection(ctx,sel,function(c,e) result=c;err=e end) end
+-- Range loading now yields between groups; the test driver explicitly drains ticks.
+local ticks={}
+package.loaded['ui/uimanager'].nextTick=function(_,fn) ticks[#ticks+1]=fn end
+local function drain() while #ticks>0 do local fn=table.remove(ticks,1);fn() end end
+local function collect(sel) result=nil;err=nil;loaded={};R.loadSelection(ctx,sel,function(c,e) result=c;err=e end);drain() end
 test('C40 skipped chapter never fetched or analyzed',function() collect{1,3};A.eq(#loaded,2);A.eq(loaded[1][1],1);A.eq(loaded[1][2],1);A.eq(loaded[2][1],3);no(result.quote:find('正文2',1,true));A.eq(#result.sections,2) end)
 test('C41 input selection sorted into reading order',function() collect{3,1};A.eq(result.selected_indices[1],1);A.eq(result.selected_indices[2],3) end)
 test('C42 contiguous selection uses one request',function() collect{1,2,3};A.eq(#loaded,1);A.eq(loaded[1][2],3) end)
 test('C43 invalid or duplicate selection rejected',function() for _,s in ipairs({{}, {0}, {4}, {1,1}, {1.5}}) do collect(s);A.is_nil(result);yes(err);A.eq(#loaded,0) end end)
 test('C44 selected source failure refuses partial result',function() R.load=function(_,i,j,cb) if i==3 then cb(nil,'failure') else cb(fakeCard(i,j)) end;return {cancel=function() end} end;collect{1,3};A.is_nil(result);A.eq(err,'failure') end)
-test('C45 combined selected text respects total cap',function() R.load=function(_,i,j,cb) local c=fakeCard(i,j);c.quote=string.rep('x',70000);cb(c);return {cancel=function() end} end;collect{1,3};A.is_nil(result);yes(err:find('120',1,true)) end)
+test('C45 combined selected text respects total cap',function() R.load=function(_,i,j,cb) local c=fakeCard(i,j);c.quote=string.rep('x',math.floor(R.limit/2)+1);cb(c);return {cancel=function() end} end;collect{1,3};A.is_nil(result);yes(err:find('3 MiB',1,true)) end)
 test('C46 cancel ignores outstanding selected read',function() local canceled=false;R.load=function(_,_,_,cb) async_callback=cb;return {cancel=function() canceled=true end} end;local called=false;local handle=R.loadSelection(ctx,{1,3},function() called=true end);handle.cancel();async_callback(fakeCard(1,1));yes(canceled);no(called) end)
 R.load=old_load
 test('C47 successful native paint is not closed as an error',function()

@@ -26,7 +26,7 @@ test('range','inclusive boundaries',function() local c=assert(R.collect(ctx,1,2,
 test('range','one directory item',function() A.eq(#assert(R.collect(ctx,2,2,read)).sections,1) end)
 test('range','missing chapter refuses partial',function() A.is_nil(R.collect(ctx,1,2,function(e) if e.idx==2 then return nil,'missing' end;return 'first' end)) end)
 test('range','empty chapter refuses partial',function() A.is_nil(R.collect(ctx,1,2,function(e) return e.idx==1 and 'first' or '' end)) end)
-test('range','total limit refuses not samples',function() A.is_nil(R.collect(ctx,1,2,function() return string.rep('a',70000) end)) end)
+test('range','total limit refuses not samples',function() A.is_nil(R.collect(ctx,1,2,function() return string.rep('a',math.floor(R.limit/2)+1) end)) end)
 test('range','image marker retained',function() yes(assert(R.collect(ctx,1,1,function() return 'text',nil,true end)).has_images) end)
 test('range','scope key distinguishes directory range',function() local a=assert(R.collect(ctx,1,1,read));local b=assert(R.collect(ctx,1,2,read));no(M.key(a)==M.key(b)) end)
 test('range','scope key independent of reading page',function() local a=assert(R.collect(ctx,1,1,read));local b=copy(a);b.page=99;A.eq(M.key(a),M.key(b)) end)

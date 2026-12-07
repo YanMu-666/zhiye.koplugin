@@ -74,17 +74,17 @@ function U.readerHome(ui)
     local function feature(kind)
         local active=scopes[key]
         if active and active.context.document==ctx.document then U.openSnapshot(active.card,kind)
-        else U.loadRange(ctx,first,last,function(c) scopes[key]={context=ctx,first=first,last=last,card=c};U.openSnapshot(c,kind) end) end
+        else U.loadRange(ctx,first,last,function(c) scopes[key]={context=ctx,first=c.range_start,last=c.range_end,card=c};U.openSnapshot(c,kind) end) end
     end
     local list=require("ui.themes.widgets.list"):new{title="知页 · 阅读工具",subtitle=ctx.book,items={
         {text="分析范围",mandatory=saved and saved.card.chapter or R.title(ctx,first,last),chevron=true,callback=function() U.selectRange(ctx) end},
         {text="阅读理解",icon="description",mandatory="原意与逻辑推广",callback=function() feature(nil) end},
         {text="概念总结",icon="search",mandatory="关键概念与原文出处",callback=function() feature("concepts") end},
         {text="逻辑图",icon="account_tree",mandatory="前提、推断与结论",callback=function() feature("graph") end},
-        {text="预览范围原文",callback=function()
+        {text="查看分析范围",callback=function()
             local active=scopes[key]
-            if active and active.context.document==ctx.document then viewer{title="范围原文 · "..active.card.chapter,text=active.card.quote}:show()
-            else U.loadRange(ctx,first,last,function(c) viewer{title="范围原文 · "..c.chapter,text=c.quote}:show() end) end
+            if active and active.context.document==ctx.document then viewer{title="分析范围 · "..active.card.chapter,text=M.sourcePreview(active.card)}:show()
+            else U.loadRange(ctx,first,last,function(c) viewer{title="分析范围 · "..c.chapter,text=M.sourcePreview(c)}:show() end) end
         end},
         {text="我的阅读卡",icon="edit_note",callback=function() U.library() end},
     }}
@@ -94,34 +94,47 @@ end
 function U.selectRange(ctx)
     local R=require("zhiye.range")
     local saved=scopes[R.key(ctx)];local selected={}
+    local nodes=ctx.nodes or ctx.toc
     if saved and saved.context.document==ctx.document then
-        if saved.card.selected_indices then for _,i in ipairs(saved.card.selected_indices) do selected[i]=true end
-        else for i=saved.first,saved.last do selected[i]=true end end
-    else selected[ctx.current]=true end
+        if saved.card.selected_nodes then
+            for _,i in ipairs(saved.card.selected_nodes) do if nodes[i] then selected[i]=true end end
+        else
+            local raw={}
+            if saved.card.selected_indices then for _,i in ipairs(saved.card.selected_indices) do raw[i]=true end
+            else for i=saved.first,saved.last do raw[i]=true end end
+            for i,node in ipairs(nodes) do
+                if (not node.kind or node.kind=="chapter") and raw[node.chapter_index or i] then selected[i]=true end
+            end
+        end
+    else
+        for i,node in ipairs(nodes) do
+            if (not node.kind or node.kind=="chapter") and (node.chapter_index or i)==ctx.current then selected[i]=true;break end
+        end
+    end
     local list;local items={}
     local function indices()
-        local out={};for i=1,#ctx.toc do if selected[i] then out[#out+1]=i end end;return out
+        local out={};for i=1,#nodes do if selected[i] then out[#out+1]=i end end;return out
     end
     local function load(use)
         local chosen=indices();if #chosen==0 then toast("请至少勾选一个章节。");return end
         local job,cancelled;local loading
-        loading=require("ui.themes.widgets.progress_dialog"):new{title="准备所选章节",text="只读取勾选的章节；缺失章节通过现有书源缓存。",dismissable=false,
+        loading=require("ui.themes.widgets.progress_dialog"):new{title="准备所选章节",text="读取所选章或子节；勾选分卷包含其全部章节，章包含其子节。",dismissable=false,
             on_cancel=function() cancelled=true;if job then job.cancel() end end}
-        job=loading:showWhile(R.loadSelection,ctx,chosen,function(c,err)
+        job=loading:showWhile(ctx.nodes and R.loadNodes or R.loadSelection,ctx,chosen,function(c,err)
             if cancelled then return end;loading:close()
             if not c then toast(err);return end
             if use then
-                scopes[R.key(ctx)]={context=ctx,first=chosen[1],last=chosen[#chosen],card=c};list:close();U.readerHome(ctx.ui)
-            else viewer{title="所选章节原文 · "..#chosen.." 项",text=c.quote}:show() end
+                scopes[R.key(ctx)]={context=ctx,first=c.range_start,last=c.range_end,card=c};list:close();U.readerHome(ctx.ui)
+            else viewer{title="所选分析范围 · "..#chosen.." 项",text=M.sourcePreview(c)}:show() end
         end)
     end
-    for i,entry in ipairs(ctx.toc) do
+    for i,entry in ipairs(nodes) do
         local index=i
-        items[#items+1]={text=i..". "..entry.title,value=i,checked=not not selected[i]}
+        items[#items+1]={text=string.rep("　",math.min(4,math.max(0,(entry.depth or 1)-1)))..entry.title,value=i,checked=not not selected[i]}
     end
-    list=require("ui.themes.widgets.list"):new{title="勾选要分析的章节",subtitle="可跨页多选；未勾选的章节不会加入",items=items,multi=true,
+    list=require("ui.themes.widgets.list"):new{title="勾选要分析的章节",subtitle="可跨页多选；分卷/章包含子项，重复选择只读取一次",items=items,multi=true,
         on_toggle=function(i,checked,item)
-            if checked and #indices()>=R.max_entries then item.checked=false;toast("一次最多选择24项。");return end
+            if checked and #indices()>=R.max_entries then item.checked=false;toast("一次最多选择"..R.max_entries.."项。");return end
             selected[i]=checked or nil
         end,
         header=function(width)
@@ -139,7 +152,16 @@ function U.loadRange(ctx,first,last,done)
     local job,cancelled,loading=nil,false,nil
     loading=require("ui.themes.widgets.progress_dialog"):new{title="准备所选原文",text="读取所选目录范围；缺失章节将通过现有书源缓存。",dismissable=false,
         on_cancel=function() cancelled=true;if job then job.cancel() end end}
-    job=loading:showWhile(require("zhiye.range").load,ctx,first,last,function(c,err)
+    local R=require("zhiye.range")
+    local loader=function(context,a,b,callback)
+        if not context.nodes then return R.load(context,a,b,callback) end
+        local chosen={}
+        for i,node in ipairs(context.nodes) do
+            if node.kind=="chapter" and node.chapter_index>=a and node.chapter_index<=b then chosen[#chosen+1]=i end
+        end
+        return R.loadNodes(context,chosen,callback)
+    end
+    job=loading:showWhile(loader,ctx,first,last,function(c,err)
         if cancelled then return end
         loading:close()
         if not c then toast(err);return end
@@ -175,7 +197,7 @@ function U.home(ui)
 end
 
 function U.library(query)
-    local cards, damaged = Store.list(query)
+    local cards, damaged = Store.list(query, true)
     local items = {
         { text = "搜索原文、书名或想法", icon = "search", callback = function()
             require("ui.themes.widgets.input"):new{ title = "搜索阅读卡", fields = {{ text = query or "", hint = "关键词" }},
@@ -184,8 +206,8 @@ function U.library(query)
     }
     for _, card in ipairs(cards) do
         local c = card
-        items[#items + 1] = { text = (c.kind=="concepts" and "[概念] " or c.kind=="graph" and "[逻辑图] " or c.scope=="range" and "[范围] " or c.scope == "chapter" and "[本章] " or c.demo and "[演示] " or "") .. c.book .. " · " .. require("utils.text").truncateUtf8(c.quote, 90),
-            mandatory = c.kind~="concepts" and c.stance or nil, chevron = true, callback = function() U.openCard(drafts[c.id] or c) end }
+        items[#items + 1] = { text = (c.kind=="concepts" and "[概念] " or c.kind=="graph" and "[逻辑图] " or c.scope=="range" and "[范围] " or c.scope == "chapter" and "[本章] " or c.demo and "[演示] " or "") .. c.book .. " · " .. require("utils.text").truncateUtf8((c.scope=="range" or c.scope=="chapter") and c.chapter or c.quote, 90),
+            mandatory = c.kind~="concepts" and c.stance or nil, chevron = true, callback = function() local full,err=Store.get(c.id);if not full then toast(err or "卡片不存在");return end;U.openCard(drafts[c.id] or full) end }
     end
     if #cards == 0 then items[#items + 1] = { text = query and "没有匹配的阅读卡" or "还没有卡片，先体验一张", callback = U.demo } end
     local list
@@ -203,7 +225,7 @@ function U.analyze(c, done)
         title = "知页 · " .. (c.kind=="concepts" and "概念总结" or c.kind=="graph" and "逻辑图" or "阅读理解"), text = c.kind=="graph" and "正在根据原文生成逻辑图…" or "正在梳理原意与逻辑推广…", dismissable = false,
         on_cancel = function() cancelled = true; if handle then handle.cancel() end end,
     }
-    local options={max_tokens=c.kind and 4500 or 1800,timeout=120,stream=false}
+    local options={max_tokens=c.kind and 4500 or 1800,timeout=#c.quote>120000 and 600 or 120,stream=false}
     local function finish(value,err)
         if cancelled then return end
         loading:close()
@@ -284,7 +306,7 @@ function U.more(c,refresh)
             local file;file,err=Store.export(c)
             viewer{title=file and "已导出阅读卡" or "导出失败",text=file and ("文件保存在：\n\n"..file.."\n\n可复制到Mac或Obsidian。") or tostring(err)}:show()
         end},
-        {text="查看原文",callback=function() viewer{title="原文 · "..(c.chapter or c.book),text=c.quote}:show() end},
+        {text=(c.scope=="range" or c.scope=="chapter") and "查看范围" or "查看原文",callback=function() viewer{title="原文 · "..(c.chapter or c.book),text=M.sourcePreview(c)}:show() end},
         {text="我的阅读卡",callback=function() U.library() end},
     }
     if not c.kind then

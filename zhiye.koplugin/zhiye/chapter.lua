@@ -1,6 +1,6 @@
 -- Read the already-open Moon chapter file. Never sample or fetch another chapter.
 local M = require("zhiye.model")
-local C = { limit = 120000, file_limit = 2 * 1024 * 1024 }
+local C = { limit = 3 * 1024 * 1024, max_entries = 2048, file_limit = 16 * 1024 * 1024 }
 function C.fromHtml(html)
     local lower, i, inside, closed, images = html:lower(), 1, false, false, false
     local parts = {}
@@ -65,8 +65,133 @@ function C.fromHtml(html)
     end
     body = table.concat(lines, "\n")
     if body == "" then return nil, "本章没有可提取的文字，暂不支持图片识别。" end
-    if #body > C.limit then return nil, "本章超过首版 120 KB 文字上限；未截取、未发送。请改用选段理解。" end
+    if #body > C.limit then return nil, "正文超过 3 MiB 上限；未截取、未发送。请缩小范围。" end
     return body, nil, has_images
+end
+
+-- Scan actual HTML elements, never title-looking text in scripts, comments or
+-- attributes. Positions remain byte offsets into the original file.
+local function normalized(text)
+    return M.trim(require('utils.text').xmlDecode(text):gsub('\194\160', ' '):gsub('%s+', ' '))
+end
+local function elementId(tag)
+    local i = (tag:find('^%s*[%w]+%s*') or 0)
+    local _, last = tag:find('^%s*[%w]+%s*')
+    i = (last or 0) + 1
+    while i <= #tag do
+        local a, b, name = tag:find('^%s*([%w_:%-]+)', i)
+        if not a then break end
+        i = b + 1
+        local _, space = tag:find('^%s*', i); i = (space or i - 1) + 1
+        if tag:sub(i,i) == '=' then
+            i = i + 1
+            local _, ws = tag:find('^%s*', i); i = (ws or i - 1) + 1
+            local quote, value = tag:sub(i,i)
+            if quote == '"' or quote == "'" then
+                local finish = tag:find(quote, i + 1, true)
+                if not finish then return nil end
+                value = tag:sub(i + 1, finish - 1); i = finish + 1
+            else
+                local finish = tag:find('[%s>]', i) or (#tag + 1)
+                value = tag:sub(i, finish - 1); i = finish
+            end
+            if name:lower() == 'id' then return require('utils.text').xmlDecode(value) end
+        end
+    end
+end
+function C.htmlIndex(html)
+    if type(html) ~= 'string' or #html > C.file_limit then return nil, '章节 HTML 超过 16 MiB 上限。' end
+    local lower, i, inside, heading = html:lower(), 1, false, nil
+    local out = { ids = {}, headings = {} }
+    local function invalid() return nil, '章节 HTML 边界不完整，无法精确选取子节。' end
+    while i <= #html do
+        local start = html:find('<', i, true)
+        if not start then break end
+        if heading then heading.parts[#heading.parts+1] = html:sub(i,start-1) end
+        if html:sub(start,start+3) == '<!--' then
+            local finish = html:find('-->',start+4,true)
+            if not finish then return invalid() end
+            i = finish + 3
+        else
+            local j, quoted = start + 1, nil
+            while j <= #html do
+                local ch = html:sub(j,j)
+                if quoted then if ch == quoted then quoted = nil end
+                elseif ch == '"' or ch == "'" then quoted = ch
+                elseif ch == '>' then break end
+                j = j + 1
+            end
+            if j > #html then return invalid() end
+            local raw = html:sub(start+1,j-1)
+            local closing, name = raw:lower():match('^%s*(/?)%s*([%w]+)')
+            if name == 'script' or name == 'style' then
+                if closing ~= '/' then
+                    local _, finish = lower:find('</'..name..'%s*>',j+1)
+                    if not finish then return invalid() end
+                    j = finish
+                end
+            elseif name == 'body' then
+                if closing == '/' then
+                    if not inside or heading then return invalid() end
+                    out.body_end = start
+                    return out
+                end
+                if inside then return invalid() end
+                inside = true; out.body_start = j + 1
+            elseif inside then
+                if closing ~= '/' then
+                    local id = elementId(raw)
+                    if id and id ~= '' then
+                        out.ids[id] = out.ids[id] or {}; table.insert(out.ids[id], start)
+                    end
+                end
+                if name and name:match('^h[1-6]$') then
+                    if closing == '/' then
+                        if not heading or heading.tag ~= name then return invalid() end
+                        heading.title = normalized(table.concat(heading.parts)); heading.parts = nil
+                        out.headings[#out.headings+1] = heading; heading = nil
+                    else
+                        if heading then return invalid() end
+                        heading = {tag=name, start=start, parts={}}
+                    end
+                elseif heading and (name=='br' or name=='p' or name=='div') then
+                    heading.parts[#heading.parts+1]=' '
+                end
+            end
+            i = j + 1
+        end
+    end
+    return invalid()
+end
+function C.anchorRanges(html, anchors)
+    local index, err = C.htmlIndex(html)
+    if not index then return nil, err end
+    local ranges, previous = {}, index.body_start - 1
+    for i, anchor in ipairs(anchors or {}) do
+        local matches = {}
+        if type(anchor.id)=='string' and anchor.id~='' then
+            matches = index.ids[anchor.id] or {}
+        else
+            local title = normalized(anchor.title or '')
+            if title~='' then
+                for _,h in ipairs(index.headings) do if h.title==title then matches[#matches+1]=h.start end end
+            end
+        end
+        if #matches~=1 then return nil, '「'..(anchor.title or '')..'」没有唯一的子节边界；请改选所属章节。' end
+        if matches[1]<=previous then return nil, '子节目录与正文顺序不一致；未截取、未发送。' end
+        ranges[i]={first=matches[1],depth=tonumber(anchor.depth) or 1}; previous=matches[1]
+    end
+    for i,r in ipairs(ranges) do
+        r.last=index.body_end
+        for j=i+1,#ranges do if ranges[j].depth<=r.depth then r.last=ranges[j].first;break end end
+    end
+    return ranges
+end
+function C.sliceHtml(html, first, last)
+    if type(first)~='number' or type(last)~='number' or first<1 or last<=first or last>#html+1 then
+        return nil, '子节正文边界无效。'
+    end
+    return C.fromHtml('<body>'..html:sub(first,last-1)..'</body>')
 end
 function C.capture(ui, session, title)
     local id = session and session.identity

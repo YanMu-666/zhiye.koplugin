@@ -9,4 +9,4 @@ if [ ! -f "$MOON_DIR/tests/run.sh" ]; then
 fi
 export KO_HOME="${KO_HOME:-$ROOT/.test-data}"
 python3 "$ROOT/tools/package.py"
-exec bash "$MOON_DIR/tests/run.sh" "$ROOT/tests/preview_spec.lua" "$ROOT/tests/v02_spec.lua" "$ROOT/tests/canvas_spec.lua" "$ROOT/tests/generation_spec.lua" "$ROOT/tests/release_spec.lua" "$ROOT/tests/package_spec.lua"
+exec bash "$MOON_DIR/tests/run.sh" "$ROOT/tests/preview_spec.lua" "$ROOT/tests/v02_spec.lua" "$ROOT/tests/canvas_spec.lua" "$ROOT/tests/generation_spec.lua" "$ROOT/tests/release_spec.lua" "$ROOT/tests/package_spec.lua" "$ROOT/tests/long_range_spec.lua" "$ROOT/tests/range_spec.lua"

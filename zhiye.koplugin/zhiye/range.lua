@@ -6,22 +6,35 @@ local function defer(fn) require('ui/uimanager'):nextTick(fn) end
 -- Visible nodes are deliberately separate from the source's chapter array.
 -- Never use a node position as a chapter cache/download index.
 function R.buildNodes(ctx)
-    local nodes, last_volume = {}, nil
+    local nodes, last_volume, volume_shift = {}, nil, 0
     for i,t in ipairs(ctx.toc) do
         local volume=ctx.chapter_mode and M.trim(t.volume) or ''
         if volume~='' and volume~=last_volume then
             nodes[#nodes+1]={kind='volume',title=volume,depth=1,chapter_index=i}
+            -- Shift the entire contiguous volume consistently. Clamping each
+            -- chapter independently would flatten source levels 1 and 2.
+            local shallow
+            for j=i,#ctx.toc do
+                local entry=ctx.toc[j]
+                if M.trim(entry.volume)~=volume then break end
+                local d=tonumber(entry.depth)
+                if d then
+                    d=math.max(1,math.floor(d));shallow=shallow and math.min(shallow,d) or d
+                end
+            end
+            volume_shift=math.max(0,2-(shallow or 2))
         end
         last_volume=volume
-        local depth=math.max(volume~='' and 2 or 1,math.floor(tonumber(t.depth) or (volume~='' and 2 or 1)))
+        local raw_depth=tonumber(t.depth)
+        local depth=raw_depth and (math.max(1,math.floor(raw_depth))+(volume~='' and volume_shift or 0))
+            or (volume~='' and 2 or 1)
         nodes[#nodes+1]={kind='chapter',title=t.title,depth=depth,chapter_index=i}
         if ctx.chapter_mode then
-            local shallow=depth+1
-            for _,a in ipairs(t.anchors or {}) do shallow=math.min(shallow,math.floor(tonumber(a.depth) or depth+1)) end
+            local depths,shallow=Chapter.anchorDepths(t.anchors)
             local shift=math.max(0,depth+1-shallow)
             for j,a in ipairs(t.anchors or {}) do
                 nodes[#nodes+1]={kind='anchor',title=a.title or ('#'..j),
-                    depth=math.max(depth+1,math.floor(tonumber(a.depth) or depth+1)+shift),chapter_index=i,anchor_index=j}
+                    depth=depths[j]+shift,chapter_index=i,anchor_index=j}
             end
         end
     end

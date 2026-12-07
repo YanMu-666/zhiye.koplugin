@@ -1,0 +1,25 @@
+→ /Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua
+PASS T1 full volume/chapter/nested-anchor list preserves chapter indices
+PASS T2 exact heading, inline markup, entities and quoted attributes
+PASS T2 missing duplicate and reversed boundaries refuse
+PASS T3 selected nonconsecutive subheads exclude intervening text
+PASS T3 parent anchor absorbs nested child once
+PASS T3 raw chapter parent includes deeper following chapters and all anchors
+PASS T3 volume includes chapters and excludes following volume
+PASS T1/T3 volume depth1 parent retains depth2 child
+PASS T1/T3 volume depth2 hierarchy retains its existing levels
+PASS T1/T3 volume shifts reset independently and missing depth falls back
+PASS T4 local parent uses original XPointer boundaries
+PASS T5 over 24 chapters and 120KB preserve beginning and end
+PASS T5 3MiB refuses complete oversized text rather than truncating
+PASS T6 2048 node limit and invalid indices
+PASS T6 source prefetch uses raw position not expanded display row
+PASS T6 cache failure cannot deliver partial result
+PASS T7 hundreds of synchronous cache groups yield between calls
+PASS T7 cancel before queued work does not complete
+PASS T7 cancellation ignores a late network callback
+RANGE CONTRACT CASES 19
+  ok (117 assertions)
+
+
+1 passed, 0 skipped, 0 failed (117 assertions)

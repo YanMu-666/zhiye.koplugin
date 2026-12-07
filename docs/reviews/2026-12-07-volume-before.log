@@ -1,0 +1,23 @@
+  FAIL
+/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:94: eq: 2 ~= 3
+stack traceback:
+	[C]: in function 'error'
+	./tests/support/assert.lua:60: in function 'eq'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:94: in function 'fn'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:24: in function 'test'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:92: in function 'chunk'
+	tests/run.lua:253: in function <tests/run.lua:252>
+	[C]: in function 'xpcall'
+	tests/run.lua:252: in main chunk
+	[C]: at 0x01021f8c0c
+→ /Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua
+PASS T1 full volume/chapter/nested-anchor list preserves chapter indices
+PASS T2 exact heading, inline markup, entities and quoted attributes
+PASS T2 missing duplicate and reversed boundaries refuse
+PASS T3 selected nonconsecutive subheads exclude intervening text
+PASS T3 parent anchor absorbs nested child once
+PASS T3 raw chapter parent includes deeper following chapters and all anchors
+PASS T3 volume includes chapters and excludes following volume
+
+
+0 passed, 0 skipped, 1 failed (0 assertions)

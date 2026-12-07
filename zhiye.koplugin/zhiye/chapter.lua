@@ -163,10 +163,25 @@ function C.htmlIndex(html)
     end
     return invalid()
 end
+-- One hierarchy contract for both visible nodes and extraction boundaries.
+-- Missing/invalid values inherit the shallowest valid peer (or level 1).
+function C.anchorDepths(anchors)
+    local depths, shallow = {}, nil
+    for i,a in ipairs(anchors or {}) do
+        local d=tonumber(a.depth)
+        if d and d==d and d>0 and d<math.huge and d%1==0 then
+            depths[i]=d;shallow=shallow and math.min(shallow,d) or d
+        end
+    end
+    shallow=shallow or 1
+    for i in ipairs(anchors or {}) do depths[i]=depths[i] or shallow end
+    return depths, shallow
+end
 function C.anchorRanges(html, anchors)
     local index, err = C.htmlIndex(html)
     if not index then return nil, err end
     local ranges, previous = {}, index.body_start - 1
+    local depths=C.anchorDepths(anchors)
     for i, anchor in ipairs(anchors or {}) do
         local matches = {}
         if type(anchor.id)=='string' and anchor.id~='' then
@@ -179,7 +194,7 @@ function C.anchorRanges(html, anchors)
         end
         if #matches~=1 then return nil, '「'..(anchor.title or '')..'」没有唯一的子节边界；请改选所属章节。' end
         if matches[1]<=previous then return nil, '子节目录与正文顺序不一致；未截取、未发送。' end
-        ranges[i]={first=matches[1],depth=tonumber(anchor.depth) or 1}; previous=matches[1]
+        ranges[i]={first=matches[1],depth=depths[i]}; previous=matches[1]
     end
     for i,r in ipairs(ranges) do
         r.last=index.body_end

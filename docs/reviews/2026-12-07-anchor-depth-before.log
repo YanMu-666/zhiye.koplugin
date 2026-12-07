@@ -1,0 +1,21 @@
+  FAIL
+/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:22: expected false
+stack traceback:
+	[C]: in function 'error'
+	./tests/support/assert.lua:50: in function 'is_false'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:22: in function 'no'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:77: in function 'checkAnchorDepths'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:81: in function 'fn'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:24: in function 'test'
+	/Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua:80: in function 'chunk'
+	tests/run.lua:253: in function <tests/run.lua:252>
+	[C]: in function 'xpcall'
+	tests/run.lua:252: in main chunk
+	[C]: at 0x0102568c0c
+→ /Users/frank/Projects/zhiye.koplugin/tests/range_spec.lua
+PASS T1 full volume/chapter/nested-anchor list preserves chapter indices
+PASS T2 exact heading, inline markup, entities and quoted attributes
+PASS T2 missing duplicate and reversed boundaries refuse
+
+
+0 passed, 0 skipped, 1 failed (0 assertions)

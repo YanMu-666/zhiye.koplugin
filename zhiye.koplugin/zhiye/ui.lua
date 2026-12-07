@@ -122,7 +122,7 @@ function U.selectRange(ctx)
         loading=require("ui.themes.widgets.progress_dialog"):new{title="准备所选章节",text="读取所选章或子节；勾选分卷包含其全部章节，章包含其子节。",dismissable=false,
             on_cancel=function() cancelled=true;if job then job.cancel() end end}
         job=loading:showWhile(ctx.nodes and R.loadNodes or R.loadSelection,ctx,chosen,function(c,err)
-            if cancelled or generations[c]~=generation then return end;loading:close()
+            if cancelled then return end;loading:close()
             if not c then toast(err);return end
             if use then
                 scopes[R.key(ctx)]={context=ctx,first=c.range_start,last=c.range_end,card=c};list:close();U.readerHome(ctx.ui)
@@ -163,7 +163,7 @@ function U.loadRange(ctx,first,last,done)
         return R.loadNodes(context,chosen,callback)
     end
     job=loading:showWhile(loader,ctx,first,last,function(c,err)
-        if cancelled or generations[c]~=generation then return end
+        if cancelled then return end
         loading:close()
         if not c then toast(err);return end
         done(c)

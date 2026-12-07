@@ -1,0 +1,14 @@
+{
+  "saved": true,
+  "strict_validation": true,
+  "correction_count": 1,
+  "notes_preserved": true,
+  "existing_card": false,
+  "real_ai_calls": 0,
+  "from": "p128",
+  "to": "p127",
+  "local_fixture_callbacks": 2,
+  "generic_graph_ui": true,
+  "version": "0.5.2",
+  "generic_concepts_ui": true
+}

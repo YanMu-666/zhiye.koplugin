@@ -47,9 +47,9 @@ function S.save(card)
             if not c.ai or old.ai[k] ~= c.ai[k] then changed = true end
         end
     end
-    if old and old.analysis and (not same(old.analysis,c.analysis) or not same(old.analysis_recovery,c.analysis_recovery)) then
+    if old and old.analysis and (not same(old.analysis,c.analysis) or not same(old.analysis_recovery,c.analysis_recovery) or not same(old.analysis_partial,c.analysis_partial)) then
         c.analysis_history = old.analysis_history or {}
-        c.analysis_history[#c.analysis_history + 1] = { at = old.updated_at, analysis = old.analysis, analysis_recovery = old.analysis_recovery }
+        c.analysis_history[#c.analysis_history + 1] = { at = old.updated_at, analysis = old.analysis, analysis_recovery = old.analysis_recovery, analysis_partial = old.analysis_partial }
     else c.analysis_history = old and old.analysis_history or {} end
     if changed then
         c.ai_history[#c.ai_history + 1] = { at = old.updated_at, ai = old.ai }

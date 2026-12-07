@@ -79,6 +79,9 @@ function M.valid(c)
             if not a or not b or math.abs(tonumber(a)-tonumber(b))~=1 then return false end
         end
     end
+    if c.analysis_partial~=nil then
+        if c.kind~="graph" or not c.analysis or not require("zhiye.analysis").validatePartial(c.analysis,c.analysis_partial,c) then return false end
+    end
     if c.analysis_history~=nil and type(c.analysis_history)~="table" then return false end
     if c.analysis~=nil and not require("zhiye.analysis").validate(c.kind,c.analysis,c) then return false end
     if c.ai ~= nil and not M.analysis(c.ai) then return false end
@@ -133,6 +136,25 @@ function M.messages(c)
     }
 end
 -- Keep long source snapshots out of widgets/exports, but retain them for analysis.
+function M.partialNote(c)
+    local p=c.analysis and c.analysis_partial
+    if not p then return nil end
+    return "部分结果：保留 "..p.retained_count.." 组推导，未显示 "..#p.omitted.." 组未通过校验的推导。"
+        ..(p.retained_count==0 and "当前只有命题与补充关系，无可展示推导。" or "")
+        .."这不是完整论证；问题详情见「未采用的推导」。"
+end
+function M.partialDetails(c)
+    local p=c.analysis_partial
+    if not p then return "没有隔离的推导。" end
+    local out={M.partialNote(c),"以下内容为模型原始返回，未作为有效推导绘图；列出的是首先发现的问题。"}
+    for _,v in ipairs(p.omitted) do
+        local g=p.original_result.arguments[v.index]
+        out[#out+1]=v.id.."："..v.reason.."\n"..v.path.."\n未采用："..table.concat(g.premises," + ").." → "..g.conclusion
+            .."\n原分类："..g.form.." / "..g.method.." / "..g.mode.."\n原说明："..g.explanation
+    end
+    out[#out+1]="未采用的模型摘要：\n"..p.original_result.note
+    return table.concat(out,"\n\n")
+end
 function M.recoveryNote(c)
     local r=c.analysis and c.analysis_recovery
     if not r or type(r.corrections)~="table" or #r.corrections==0 then return nil end

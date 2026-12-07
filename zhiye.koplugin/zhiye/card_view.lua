@@ -6,6 +6,8 @@ V.css=[[body{color:#000;background:#fff;line-height:1.48;} h1{font-size:120%;fon
 function V.content(c)
     local M=require('zhiye.model')
     local out={'<html><body><h1>'..esc(c.book)..'</h1><div class="meta">'..esc(c.chapter or '选段')..' · AI 参考</div>'}
+    local partial=M.partialNote(c)
+    if partial then out[#out+1]='<h2>部分结果 · 需核对</h2>'..p(partial) end
     local note=M.recoveryNote(c)
     if note then out[#out+1]=p(note) end
     local result=c.kind and c.analysis or c.ai
@@ -19,7 +21,7 @@ function V.content(c)
             out[#out+1]='</div>'
         end
     elseif c.kind=='graph' then
-        out[#out+1]='<h2>论述主线</h2>'..p(result.note)
+        if not partial then out[#out+1]='<h2>论述主线</h2>'..p(result.note) end
         out[#out+1]=p(#result.nodes..' 个命题 · '..#result.arguments..' 组推断 · '..#result.links..' 条补充关系')
         out[#out+1]=p('点「查看逻辑图」打开整图。点框查看完整命题与出处，点「关系」核对推断方式。')
     else

@@ -86,6 +86,11 @@ function Canvas:details(v)
 end
 function Canvas:relations()
     local items={};local a=self.card.analysis
+    if self.card.analysis_partial then
+        items[#items+1]={text="部分结果 · 未采用的推导",callback=function()
+            require('ui.themes.widgets.text_viewer'):new{title='未采用的推导',text=require('zhiye.model').partialDetails(self.card)}:show()
+        end}
+    end
     local omitted={}
     for _,e in ipairs(self.graph.edges) do if e.label_in_details then omitted[e.ref]=true end end
     for i,g in ipairs(a.arguments) do
@@ -104,7 +109,7 @@ function Canvas:relations()
     end
     if #items==0 then
         require('ui.themes.widgets.text_viewer'):new{title='没有推导关系',text=a.note}:show()
-    else require('ui.themes.widgets.list'):new{title='关系说明 · 编号对应图中连线',items=items}:show() end
+    else require('ui.themes.widgets.list'):new{title=self.card.analysis_partial and '部分结果 · 关系说明' or '关系说明 · 编号对应图中连线',items=items}:show() end
 end
 function Canvas:draw(bb,x,y)
     self.dimen.x,self.dimen.y=x,y
@@ -117,7 +122,7 @@ function Canvas:draw(bb,x,y)
     end
     local w=self.dimen.w;local side=self.bar*1.6
     local filtered=self.secondary_count>0 and not self.show_secondary
-    text(bb,filtered and '知页 · 主推导' or '知页 · 完整逻辑图',x+14,y+12,w-side*3,self.bar-14,self.font)
+    text(bb,self.card.analysis_partial and '知页 · 部分逻辑图' or (filtered and '知页 · 主推导' or '知页 · 完整逻辑图'),x+14,y+12,w-side*3,self.bar-14,self.font)
     if self.secondary_count>0 then
         button(self.show_secondary and '收起补充' or ('补充 '..self.secondary_count),w-side*3,0,side,function() self:toggleSecondary() end)
     end
@@ -126,6 +131,11 @@ function Canvas:draw(bb,x,y)
     button('关闭',w-side,0,side,function() self:close() end)
     local status=self.stepping and ('第 '..self.step..' / '..self.graph.steps..' 步 · 固定位置逐步展开')
         or (filtered and ('已收起 '..self.secondary_count..' 条解释/相关线 · 点框看全文与原文') or '全关系 · 点框看全文与原文，放大后拖动')
+    if self.card.analysis_partial then
+        status="部分结果 · "..#self.card.analysis_partial.omitted.." 组未绘制，见「关系」"
+            ..(self.stepping and (" · 第 "..self.step.."/"..self.graph.steps.." 步") or "")
+        label_notice=nil
+    end
     text(bb,label_notice or status,x+14,y+self.bar+8,w-28,self.bar-10,self.font*0.85)
     local surface=BB.new(self.vp.w,self.vp.h,BB.TYPE_BB8);surface:fill(BB.COLOR_WHITE)
     local s=self.view.scale;local ox,oy=self:offset()

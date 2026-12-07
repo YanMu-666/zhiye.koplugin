@@ -3,6 +3,7 @@ local Store = require("zhiye.store")
 local U = {}
 local drafts = {}
 local scopes = {}
+local generations = setmetatable({}, {__mode="k"})
 local function toast(text)
     require("ui.themes.widgets.toast"):new{ text = tostring(text), timeout = 4 }:show()
 end
@@ -56,7 +57,7 @@ function U.capture(ui, text)
 end
 
 function U.openSnapshot(c, kind)
-    c=M.copy(c);if c.kind~=kind then c.thought="";c.reason="";c.stance="未表态" end;c.kind=kind;c.ai=nil;c.analysis=nil;c.analysis_recovery=nil;c.id=hash(c)
+    c=M.copy(c);if c.kind~=kind then c.thought="";c.reason="";c.stance="未表态" end;c.kind=kind;c.ai=nil;c.analysis=nil;c.analysis_recovery=nil;c.analysis_partial=nil;c.id=hash(c)
     local old,err=Store.get(c.id)
     if err then toast(err);return end
     return U.openCard(drafts[c.id] or old or c)
@@ -121,7 +122,7 @@ function U.selectRange(ctx)
         loading=require("ui.themes.widgets.progress_dialog"):new{title="准备所选章节",text="读取所选章或子节；勾选分卷包含其全部章节，章包含其子节。",dismissable=false,
             on_cancel=function() cancelled=true;if job then job.cancel() end end}
         job=loading:showWhile(ctx.nodes and R.loadNodes or R.loadSelection,ctx,chosen,function(c,err)
-            if cancelled then return end;loading:close()
+            if cancelled or generations[c]~=generation then return end;loading:close()
             if not c then toast(err);return end
             if use then
                 scopes[R.key(ctx)]={context=ctx,first=c.range_start,last=c.range_end,card=c};list:close();U.readerHome(ctx.ui)
@@ -162,7 +163,7 @@ function U.loadRange(ctx,first,last,done)
         return R.loadNodes(context,chosen,callback)
     end
     job=loading:showWhile(loader,ctx,first,last,function(c,err)
-        if cancelled then return end
+        if cancelled or generations[c]~=generation then return end
         loading:close()
         if not c then toast(err);return end
         done(c)
@@ -220,6 +221,8 @@ function U.analyze(c, done)
     if not require("ui/network/manager"):isConnected() then toast("未联网；仍可写想法和保存卡片。"); return end
     local AI = require("ai")
     if not AI.isConfigured() then toast("请先在月读设置中配置 AI；知页复用该配置。"); return end
+    local generation={}
+    generations[c]=generation
     local handle, cancelled = nil, false
     local loading = require("ui.themes.widgets.progress_dialog"):new{
         title = "知页 · " .. (c.kind=="concepts" and "概念总结" or c.kind=="graph" and "逻辑图" or "阅读理解"), text = c.kind=="graph" and "正在根据原文生成逻辑图…" or "正在梳理原意与逻辑推广…", dismissable = false,
@@ -227,9 +230,9 @@ function U.analyze(c, done)
     }
     local options={max_tokens=c.kind and 4500 or 1800,timeout=#c.quote>120000 and 600 or 120,stream=false}
     local function finish(value,err)
-        if cancelled then return end
+        if cancelled or generations[c]~=generation then return end
         loading:close()
-        local result, invalid,issue,recovery
+        local result, invalid,issue,recovery,partial
         if c.kind then
             local Analysis=require("zhiye.analysis")
             result,invalid,issue=Analysis.validate(c.kind,Analysis.prepare(c.kind,value,c),c,true)
@@ -239,6 +242,10 @@ function U.analyze(c, done)
                 if result and corrections and #corrections>0 then
                     recovery={version=1,at=os.time(),corrections=corrections,original_result=M.copy(value)}
                 end
+            end
+            if not err and not result and c.kind=="graph" then
+                result,invalid,issue,partial=Analysis.partialGraph(value,c)
+                if result then recovery=nil end
             end
         else result,invalid=M.analysis(value,true) end
         if not result then
@@ -250,8 +257,22 @@ function U.analyze(c, done)
             failure("生成未完成",tostring(err or invalid)..note,err and "generation_request_or_decode" or "generation_validation",issue)
             return
         end
-        if c.kind then c.analysis=result;c.analysis_recovery=recovery else c.ai=result end; c.ai_generated_at = os.time()
-        if done then done() end
+        local function adopt()
+            if cancelled or generations[c]~=generation then return end
+            if c.kind then c.analysis=result;c.analysis_recovery=recovery;c.analysis_partial=partial else c.ai=result end
+            c.ai_generated_at = os.time()
+            if done then done() end
+        end
+        if partial and c.analysis then
+            local prompt
+            prompt=viewer{title="新结果仅部分可用",text=M.partialNote{analysis=result,analysis_partial=partial}
+                .."\n\n原图和个人笔记仍保留。选择查看后，点保存才会写入卡片并保留旧图历史。",buttons={
+                {text="保留原图",callback=function() prompt:close() end},
+                {text="查看部分结果",callback=function() prompt:close();adopt() end},
+            }}
+            prompt:show();return
+        end
+        adopt()
     end
     local messages
     if c.kind=="graph" then
@@ -316,6 +337,11 @@ function U.more(c,refresh)
         {text=(c.scope=="range" or c.scope=="chapter") and "查看范围" or "查看原文",callback=function() viewer{title="原文 · "..(c.chapter or c.book),text=M.sourcePreview(c)}:show() end},
         {text="我的阅读卡",callback=function() U.library() end},
     }
+    if c.analysis and c.analysis_partial then
+        items[#items+1]={text="未采用的推导",callback=function()
+            viewer{title="部分结果 · 未采用的推导",text=M.partialDetails(c)}:show()
+        end}
+    end
     if c.analysis and c.analysis_recovery then
         items[#items+1]={text="引用校正记录",callback=function()
             local lines={M.recoveryNote(c),"仅修正同一原文分节内相邻段落的唯一逐字引文；没有重新调用AI。"}

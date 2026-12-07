@@ -302,4 +302,24 @@ test('C69 native text fitting keeps every character and bounds the paint buffer'
  yes(exact);package.loaded['ui/widget/textboxwidget'].new=old
 end)
 
+local pc=M.copy(c);local raw=M.copy(c.analysis)
+raw.arguments[2]=M.copy(raw.arguments[1]);raw.arguments[2].id='bad';raw.arguments[2].premises={'n3','n1'}
+pc.analysis,_,_,pc.analysis_partial=X.partialGraph(raw,pc);assert(pc.analysis)
+local pv=Canvas:new{card=pc}
+test('C70 partial canvas never receives omitted arrows',function()
+ A.eq(#pv.graph.edges,3);for _,e in ipairs(pv.graph.edges) do no(e.argument and e.argument.id=='bad') end
+ pv:relations();A.eq(shown.title,'部分结果 · 关系说明');A.eq(shown.items[1].text,'部分结果 · 未采用的推导')
+ shown.items[1].callback();yes(shown.text:find('不能用结论支持自身',1,true))
+end)
+test('C71 partial status persists throughout progressive reveal',function()
+ local old=package.loaded['ui/widget/textboxwidget'].new;local texts={}
+ package.loaded['ui/widget/textboxwidget'].new=function(_,o) texts[#texts+1]=o.text;return fakeText(nil,o) end
+ local buffer={paintRect=function() end,paintBorder=function() end,blitFrom=function() end}
+ for step=0,pv.graph.steps do
+  texts={};pv.stepping=step>0;pv.step=step>0 and step or pv.graph.steps;pv:draw(buffer,0,0)
+  local text=table.concat(texts,'\n');yes(text:find('知页 · 部分逻辑图',1,true));yes(text:find('1 组未绘制',1,true));no(text:find('完整逻辑图',1,true))
+ end
+ package.loaded['ui/widget/textboxwidget'].new=old
+end)
+
 print('CANVAS CASES '..cases)

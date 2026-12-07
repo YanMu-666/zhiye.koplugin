@@ -216,6 +216,123 @@ function A.attributionConflict(g,nodes)
     local conclusion=nodes[g.conclusion]
     return g.status=='作者批评' and conclusion and conclusion.origin=='作者反驳'
 end
+local partialReasons={
+    argument_self_loop='结论同时出现在本组前提中，不能用结论支持自身。',
+    joint_premises='共同前提不足两条，未补造缺失前提。',
+    deduction_count='假言或选言推理的前提不足两条，未补造缺失前提。',
+    syllogism_count='三段论的前提数量不是两条，未改写推导。',
+}
+local function copyData(value,seen)
+    if type(value)~='table' then return value end
+    seen=seen or {};if seen[value] then return seen[value] end
+    local out={};seen[value]=out
+    for k,v in pairs(value) do out[k]=copyData(v,seen) end
+    return out
+end
+-- Checks that may not be hidden behind an earlier recoverable argument error.
+-- This does not accept or rewrite any argument; accepted groups still pass the
+-- ordinary strict validator, with its existing count/form dependency order.
+local function partialPreflight(value,c)
+    local err=arrayIssue(value.arguments,6,'arguments')
+    if err then return reject(err) end
+    local base={nodes=value.nodes,arguments={},links=value.links,note=value.note}
+    local ok,message,detail=A.validate('graph',base,c,true)
+    if not ok then return nil,message,detail end
+    local nodes,ids,sources,edges={},{},{},{}
+    for _,n in ipairs(value.nodes) do nodes[n.id]=n;ids[n.id]=true end
+    for _,s in ipairs(A.sources(c)) do sources[s.id]=s.text end
+    for i,a in ipairs(value.arguments) do
+        local p='arguments['..i..']'
+        if type(a)~='table' then return reject(issue('argument_type',p,'推断应为对象')) end
+        err=idIssue(a.id,p..'.id') or arrayIssue(a.premises,4,p..'.premises')
+            or enumIssue(a.mode,{'共同前提','独立支持'},p..'.mode')
+            or enumIssue(a.method,{'演绎','归纳','类比','因果解释','未说明'},p..'.method')
+            or enumIssue(a.form,{'三段论','假言推理','选言推理','归纳概括','统计概括','类比','因果解释','未说明'},p..'.form')
+            or enumIssue(a.status,{'作者认可','作者批评','有缺口'},p..'.status')
+            or textIssue(a.explanation,1800,p..'.explanation') or evidenceIssue(a.evidence,sources,p..'.evidence')
+        if err then return reject(err) end
+        if ids[a.id] then return reject(issue('argument_duplicate',p..'.id','推断编号与已有编号重复')) end
+        ids[a.id]=true
+        if #a.premises==0 then return reject(issue('premises_empty',p..'.premises','推断至少需要一个前提',0,1)) end
+        if type(a.conclusion)~='string' or not nodes[a.conclusion] then
+            return reject(issue('conclusion_unknown',p..'.conclusion','结论未指向已有节点'))
+        end
+        if A.attributionConflict(a,nodes) then
+            return reject(issue('attribution_conflict',p..'.status','把作者的反驳标成了被批评的推导'))
+        end
+        local seen={}
+        for j,id in ipairs(a.premises) do
+            local pp=p..'.premises['..j..']'
+            if type(id)~='string' or not nodes[id] then return reject(issue('premise_unknown',pp,'前提未指向已有节点')) end
+            if seen[id] then return reject(issue('premise_duplicate',pp,'同组前提编号重复')) end
+            seen[id]=true
+            -- Inspect the original cross-group graph, including groups that
+            -- might later be omitted. Only single-node self edges are excluded.
+            if id~=a.conclusion then edges[id]=edges[id] or {};edges[id][#edges[id]+1]=a.conclusion end
+        end
+    end
+    local visiting,done={},{}
+    local function cyclic(id)
+        if visiting[id] then return true end;if done[id] then return false end
+        visiting[id]=true
+        for _,to in ipairs(edges[id] or {}) do if cyclic(to) then return true end end
+        visiting[id]=nil;done[id]=true;return false
+    end
+    for _,n in ipairs(value.nodes) do
+        if cyclic(n.id) then return reject(issue('argument_cycle','arguments','原始推断去除自环后仍存在跨组循环')) end
+    end
+    return true
+end
+-- Keep a strictly validated subset, never repair an inference. The original
+-- result is retained in a separate audit; it must not be sent to the renderer.
+function A.partialGraph(value,c)
+    local prepared=A.prepare('graph',value,c)
+    local result,err,detail=A.validate('graph',prepared,c,true)
+    if result or not detail or not partialReasons[detail.code] then return result,err,detail end
+    local ready;ready,err,detail=partialPreflight(prepared,c)
+    if not ready then return nil,err,detail end
+    local kept,omitted={},{}
+    for i,a in ipairs(prepared.arguments) do
+        local probe={nodes=prepared.nodes,arguments={a},links={},note=prepared.note}
+        local valid,why,bad=A.validate('graph',probe,c,true)
+        if valid then kept[#kept+1]=a
+        else
+            local path=bad.path:gsub('^arguments%[1%]','arguments['..i..']')
+            if not partialReasons[bad.code] then
+                bad.path=path;return nil,why:gsub('arguments%[1%]','arguments['..i..']'),bad
+            end
+            omitted[#omitted+1]={index=i,id=a.id,path=path,code=bad.code,reason=partialReasons[bad.code]}
+        end
+    end
+    if #kept==0 and #prepared.links==0 then
+        return reject(issue('partial_empty','arguments','隔离后没有可展示的推导或补充关系'))
+    end
+    local candidate=copyData(prepared);candidate.arguments=copyData(kept)
+    result,err,detail=A.validate('graph',candidate,c,true)
+    if not result then return nil,err,detail end
+    return result,nil,nil,{version=1,original_result=copyData(value),omitted=omitted,
+        original_count=#prepared.arguments,retained_count=#kept}
+end
+local function sameData(a,b,seen)
+    if type(a)~=type(b) then return false end
+    if type(a)~='table' then return a==b end
+    seen=seen or {};if seen[a]==b then return true end;seen[a]=b
+    for k,v in pairs(a) do if not sameData(v,b[k],seen) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+-- Recompute the partition from the untouched audit. This rejects a removed
+-- marker, forged reason/count/ID, or a candidate not equal to the safe subset.
+function A.validatePartial(analysis,metadata,c)
+    if type(metadata)~='table' or metadata.version~=1 or type(metadata.original_result)~='table' then
+        return nil,'部分结果审计格式无效。'
+    end
+    local candidate,_,_,expected=A.partialGraph(metadata.original_result,c)
+    if not candidate or not expected or not sameData(candidate,analysis) or not sameData(expected,metadata) then
+        return nil,'部分结果与原始推导分区不一致。'
+    end
+    return true
+end
 -- Explicit, atomic recovery adapter; prepare/validate remain strict on their
 -- own. Return result, error, issue, corrections (nil when none were needed).
 function A.recoverEvidence(kind,value,c)
@@ -313,7 +430,8 @@ function A.body(c)
     if not a then out[#out+1]='尚未生成。点击生成后才会把所选原文发送给月读中配置的AI。';return table.concat(out,'\n\n') end
     local recovery=require('zhiye.model').recoveryNote(c)
     if recovery then out[#out+1]=recovery end
-    out[#out+1]=a.note
+    local partial=require('zhiye.model').partialNote(c)
+    if partial then out[#out+1]=partial else out[#out+1]=a.note end
     if c.kind=='concepts' then
         for i,v in ipairs(a.items) do
             local quotes={};for _,e in ipairs(v.evidence) do quotes[#quotes+1]='「'..e.quote..'」' end

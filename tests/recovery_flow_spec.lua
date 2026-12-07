@@ -6,6 +6,11 @@ local sandbox=require('support.config').dir()..'/recovery-flow-'..os.time()..'-'
 local n=0;local function test(name,fn) fn();n=n+1;print('PASS '..name) end
 local function yes(v,msg) T.is_true(not not v,msg) end
 local function no(v) T.is_false(not not v) end
+local function same(a,b)
+ T.eq(type(a),type(b));if type(a)~='table' then T.eq(a,b);return end
+ for k,v in pairs(a) do same(v,b[k]) end
+ for k in pairs(b) do T.not_nil(a[k]) end
+end
 local quote='这是用于校验段号的原创完整引文，保留限定条件。'
 local function card() return {version=1,id=string.rep('9',32),kind='concepts',book='原创恢复夹具',chapter='一',quote=quote..'\n邻近段落说明另一个问题。',thought='保留自己的笔记',stance='未表态'} end
 local function result() return {items={{word='限定',meaning='原文的限定条件。',evidence={{source='p2',quote=quote}}}},note='条件影响结论。'} end
@@ -38,7 +43,7 @@ test('RF05 fresh correct generation clears current audit preserving history',fun
 end)
 test('RF06 unrecoverable result does not replace prior analysis or notes',function()
  local previous=M.copy(c.analysis);U.analyze(c);local raw=result();raw.items[1].evidence[1].quote='这是编造出来的句子，并不在实际原文中。';callback(raw)
- T.eq(require('json').encode(c.analysis),require('json').encode(previous));T.eq(c.thought,'保留自己的笔记');yes(preview.title:find('生成未完成',1,true))
+ same(c.analysis,previous);T.eq(c.thought,'保留自己的笔记');yes(preview.title:find('生成未完成',1,true))
 end)
 test('RF07 cancellation prevents local recovery as well as result adoption',function()
  local fresh=card();local handle=U.analyze(fresh);handle.cancel();callback(result());T.is_nil(fresh.analysis);T.is_nil(fresh.analysis_recovery)

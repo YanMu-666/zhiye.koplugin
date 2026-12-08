@@ -68,6 +68,19 @@ function Canvas:offset()
     return math.max(0,(self.vp.w-self.graph.width*self.view.scale)/2),
         math.max(0,(self.vp.h-self.graph.height*self.view.scale)/2)
 end
+function Canvas:argumentText(g)
+    local premises={}
+    for _,id in ipairs(g.premises) do
+        local v=self.graph.by[id]
+        premises[#premises+1]=id..'：'..(v and v.node and v.node.text or id)
+    end
+    local conclusion=self.graph.by[g.conclusion]
+    return '前提与依据\n'..table.concat(premises,'\n\n')
+        ..'\n\n推导关系\n'..D.supportLabel(g)..' · '..(g.method or '未说明')..' · '..(g.form or '未说明')..' · '..D.label(g,self.card.analysis)
+        ..'\n'..D.supportExplanation(g)..'\n'..(g.explanation or '')
+        ..'\n\n结论\n'..g.conclusion..'：'..(conclusion and conclusion.node and conclusion.node.text or g.conclusion)
+        ..'\n\n原文依据\n'..A.evidenceText(g.evidence,self.card)
+end
 function Canvas:details(v)
     local content,title
     if v.node then
@@ -76,11 +89,11 @@ function Canvas:details(v)
         for _,g in ipairs(self.card.analysis.arguments) do
             local involved=g.conclusion==n.id
             for _,id in ipairs(g.premises) do involved=involved or id==n.id end
-            if involved then content=content..'\n\n'..D.supportLabel(g)..' · '..g.form..' · '..D.label(g,self.card.analysis)..'\n'..D.supportExplanation(g)..'\n'..g.explanation end
+            if involved then content=content..'\n\n'..self:argumentText(g) end
         end
     else
         local g=v.argument;title=v.ref..' · '..D.supportLabel(g)
-        content=table.concat(g.premises,' + ')..' → '..g.conclusion..'\n\n'..g.form..' · '..D.label(g,self.card.analysis)..'\n'..D.supportExplanation(g)..'\n'..g.explanation..'\n\n'..A.evidenceText(g.evidence,self.card)
+        content=self:argumentText(g)
     end
     require('ui.themes.widgets.text_viewer'):new{title=title,text=content}:show()
 end
@@ -96,9 +109,7 @@ function Canvas:relations()
     for i,g in ipairs(a.arguments) do
         local index,group=i,g
         items[#items+1]={text='R'..i..' · '..D.supportLabel(g)..' · '..g.status..(omitted['R'..i] and '（图中标签见此）' or ''),callback=function()
-            local parts={table.concat(group.premises,group.mode=='共同前提' and ' + ' or ' / ')..' → '..group.conclusion,
-                D.label(group,self.card.analysis),D.supportExplanation(group),group.explanation,A.evidenceText(group.evidence,self.card)}
-            require('ui.themes.widgets.text_viewer'):new{title='R'..index..' · '..group.form,text=table.concat(parts,'\n\n')}:show()
+            require('ui.themes.widgets.text_viewer'):new{title='R'..index..' · '..group.form,text=self:argumentText(group)}:show()
         end}
     end
     for i,l in ipairs(a.links) do
@@ -129,15 +140,17 @@ function Canvas:draw(bb,x,y)
     local label_notice=self:labelNotice()
     button(label_notice and '关系 !' or '关系',w-side*2,0,side,function() self:relations() end)
     button('关闭',w-side,0,side,function() self:close() end)
-    local status=self.stepping and ('第 '..self.step..' / '..self.graph.steps..' 步 · 固定位置逐步展开')
+    local stage,hint=L.stage(self.graph,self.step)
+    local status=self.stepping and (self.step..'/'..self.graph.steps..' '..stage..'\n'..hint)
         or (filtered and ('已收起 '..self.secondary_count..' 条解释/相关线 · 点框看全文与原文') or '全关系 · 点框看全文与原文，放大后拖动')
     if self.card.analysis_partial then
-        status="部分结果 · "..#self.card.analysis_partial.omitted.." 组未绘制，见「关系」"
-            ..(self.stepping and (" · 第 "..self.step.."/"..self.graph.steps.." 步") or "")
-        if label_notice then status=status.."\n"..label_notice end
-        label_notice=nil
-    end
-    text(bb,label_notice or status,x+14,y+self.bar+8,w-28,self.bar-10,self.font*0.85)
+        local partial='部分结果 · '..#self.card.analysis_partial.omitted..' 组未绘制，见「关系」'
+        status=self.stepping and (self.step..'/'..self.graph.steps..' '..stage..' · '..partial..'\n'..(label_notice or hint))
+            or partial..(label_notice and ('\n'..label_notice) or '')
+    elseif self.stepping and label_notice then
+        status=self.step..'/'..self.graph.steps..' '..stage..'\n'..label_notice
+    elseif label_notice then status=label_notice end
+    text(bb,status,x+14,y+self.bar+8,w-28,self.bar-10,self.font*0.85)
     local surface=BB.new(self.vp.w,self.vp.h,BB.TYPE_BB8);surface:fill(BB.COLOR_WHITE)
     local s=self.view.scale;local ox,oy=self:offset()
     local function px(v) return (v-self.view.x)*s+ox end
@@ -159,9 +172,13 @@ function Canvas:draw(bb,x,y)
     end
     for _,v in ipairs(self.graph.nodes) do
         local nx,ny=px(v.x),py(v.y);local nw,nh=v.w*s,v.h*s
-        if v.show_at<=self.step and nx+nw>0 and ny+nh>0 and nx<self.vp.w and ny<self.vp.h then
+        local placeholder=self.stepping and self.step==2 and v.show_at==3
+        if (v.show_at<=self.step or placeholder) and nx+nw>0 and ny+nh>0 and nx<self.vp.w and ny<self.vp.h then
             surface:paintRect(round(nx),round(ny),round(nw),round(nh),BB.COLOR_WHITE)
-            if v.node then
+            if placeholder then
+                text(surface,v.id..' · 结论待展开',nx+12*s,ny+9*s,nw-24*s,30*s,22*s)
+                text(surface,'第3步显示原有结论',nx+12*s,ny+43*s,nw-24*s,nh-53*s,24*s)
+            elseif v.node then
                 text(surface,v.id..' · '..v.node.origin,nx+12*s,ny+9*s,nw-24*s,30*s,22*s)
                 text(surface,v.node.text,nx+12*s,ny+43*s,nw-24*s,nh-53*s,28*s)
             else
@@ -182,7 +199,8 @@ function Canvas:draw(bb,x,y)
     button('放大',w/3,bottom,w/3,function() L.zoom(self.view,self.graph,self.vp.w,self.vp.h,self.view.scale*1.4);self:refresh() end)
     button('全图复位',w*2/3,bottom,w/3,function() self:fit();self:refresh() end)
     button('上一步',0,bottom+self.bar,w/3,function() self:advance(-1) end)
-    button(self.stepping and '显示全部' or '逐步展开',w/3,bottom+self.bar,w/3,function()
+    button(#self.graph.nodes==0 and '无可展开内容' or (self.stepping and '显示全部' or '分三步展开'),w/3,bottom+self.bar,w/3,function()
+        if #self.graph.nodes==0 then return end
         self.stepping=not self.stepping;self.step=self.stepping and 1 or self.graph.steps;self:refresh()
     end)
     button('下一步',w*2/3,bottom+self.bar,w/3,function() self:advance(1) end)
@@ -193,6 +211,7 @@ function Canvas:paintTo(bb,x,y)
     if not ok then self._broken=true;UI:nextTick(function() self:close() end) end
 end
 function Canvas:advance(delta)
+    if #self.graph.nodes==0 then return true end
     if not self.stepping then self.stepping=true;self.step=delta>0 and 1 or self.graph.steps
     else self.step=math.max(1,math.min(self.graph.steps,self.step+delta)) end
     self:refresh();return true

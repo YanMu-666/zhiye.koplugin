@@ -137,15 +137,13 @@ test('RV11 three whole-book tabs have exact labels and no request dependencies',
  v:selectView('conclusions');has(v.text,job.thought);T.eq(v.tab_buttons[3].variant,'primary')
  local before=freed;v:onCloseWidget();T.eq(freed,before+1);T.is_true(v.closed)
 end)
-test('RV12 long author prose has an explicit opening preview and complete original access',function()
+test('RV12 long author prose is complete in its own document without preview controls',function()
  local long=string.rep('完整论述与限定。',180)..'末尾不可丢失'
  local card={book='长内容',quote='原文',thought='',ai={claim=long,reason='并列说明',transfer='独立推广',question='自查'}}
- local author=V.content(card,'author');has(author.html,'开头预览');has(author.text,'更多 → 完整作者说明')
- lacks(author.html,'末尾不可丢失');lacks(author.text,'末尾不可丢失')
- T.is_true(V.needsAuthorPreview(card));T.eq(card.ai.claim,long)
- local full=V.fullAuthorContent(card);has(full.html,'末尾不可丢失');T.eq(full.text,long)
+ local author=V.content(card,'author');has(author.pages[1].html,long);has(author.pages[1].text,long)
+ lacks(author.text,'开头预览');lacks(author.text,'更多 →');T.eq(card.ai.claim,long)
  T.eq(#author.pages,2);has(author.pages[2].html,'作者怎样说明');lacks(author.pages[1].html,'作者怎样说明')
- has(V.content(card).text,long) -- Existing export/full-document API remains complete.
+ has(V.content(card).text,long)
  local transfer=V.content(card,'transfer');lacks(transfer.html,'末尾不可丢失');has(transfer.html,'独立推广')
 end)
 test('RV13 provider can change from HTML to plain text without stale markup',function()
@@ -166,13 +164,12 @@ test('RV14 legacy one-paragraph transfer gets semantic paragraphs without changi
  T.eq(card.ai.transfer,original);lacks(v.html,'作者主旨')
  local author=V.content(card,'author');has(author.pages[2].html,'<p>3、第三项。</p>')
 end)
-test('RV15 preview respects Unicode and short author text stays complete',function()
- local short=string.rep('甲',239)..'。'
- local card={book='测试',ai={claim=short,reason='说明',transfer='推广',question='自查'}}
- T.is_false(V.needsAuthorPreview(card));has(V.content(card,'author').text,short)
- card.ai.claim=string.rep('甲',170)..'。'..string.rep('乙',200)..'终'
- local v=V.content(card,'author');has(v.text,string.rep('甲',170)..'。');lacks(v.text,'乙')
- T.eq(V.fullAuthorContent(card).text,card.ai.claim)
+test('RV15 claim keeps original paragraphs and all Unicode characters at any length',function()
+ local first=string.rep('完整原意。',80);local second=string.rep('保留限制。',80)
+ local card={book='测试',ai={claim=first..'\n\n'..second,reason='说明',transfer='推广',question='自查'}}
+ local v=V.content(card,'author').pages[1]
+ has(v.html,'<p>'..first..'</p>');has(v.html,'<p>'..second..'</p>');has(v.text,card.ai.claim)
+ local _,count=v.html:gsub('<p>','');T.eq(count,2);lacks(v.html,'…')
 end)
 test('RV16 long legacy prose splits only at sentence boundaries and keeps all characters',function()
  local original=string.rep('完整保留汉字与限定。',40)..'结束。'
@@ -192,12 +189,10 @@ test('RV18 new compact labels split without breaking old longer labels',function
  for _,label in ipairs({'场景一：个人学习。','应用：记下错误。','前提：有反馈。','应用场景二：团队。','适用前提：可核对。','场景三：课堂。','应用:归纳。','前提:可复核。'}) do has(v.html,'<p>'..label..'</p>') end
  lacks(v.html,'<p>应用</p>');lacks(v.html,'<p>适用</p>');T.eq(card.ai.transfer,original)
 end)
-test('RV19 preview threshold matches 240-character target and range headers stay compact',function()
+test('RV19 compact metadata never truncates the full reading body',function()
  local card={book=string.rep('长书名',20),chapter=string.rep('长范围名称',20),quote='原文',thought='',scope='range',ai={claim=string.rep('甲',241),reason='说明',transfer='推广',question='自查'}}
- T.is_true(V.needsAuthorPreview(card));local v=V.content(card,'author')
- has(v.text,'开头预览');has(v.text,'更多查看完整范围');lacks(v.html,card.book);lacks(v.html,card.chapter)
- has(V.content(card).html,card.book);has(V.content(card).html,card.chapter)
- T.eq(#card.ai.claim,241*3);T.eq(#card.chapter,#string.rep('长范围名称',20))
+ local v=V.content(card,'author');lacks(v.pages[1].html,card.book);lacks(v.pages[1].html,card.chapter)
+ has(v.pages[1].html,'更多查看完整范围');has(v.pages[1].html,'<p>'..card.ai.claim..'</p>');lacks(v.text,'开头预览');T.eq(#card.ai.claim,241*3)
 end)
 test('RV20 author documents have independent native pages with one unified pager',function()
  local v=Tabs:new{views=views,content=function(id)
@@ -223,36 +218,39 @@ test('RV22 segmented plaintext fallback restores document-local scrolling',funct
  v:selectView('transfer');v:turn(4);v:selectView('author');T.eq(v.page,4);T.eq(v.body.position,2)
  v:turn(1);T.eq(v.page,5);T.eq(v.body.position,3);v:turn(-3);T.eq(v.page,2);T.eq(v.body.position,2)
 end)
-test('RV23 legacy long reason is explicitly excerpted while full original remains accessible',function()
- local lines={};for i=1,6 do lines[i]=i..'. '..string.rep('该步骤完整限定不能丢失',15)..'第'..i..'条末尾。' end
+test('RV23 long legacy reason retains every numbered step and complete sentence',function()
+ local lines={};for i=1,6 do lines[i]=i..'. '..string.rep('该步骤完整限定不能丢失。',15)..'第'..i..'条末尾。' end
  local original=table.concat(lines,'\n\n')
  local card={book='测试',ai={claim='主旨',reason=original,transfer='推广',question='自查'}}
  local v=V.content(card,'author');local reason=v.pages[2]
- has(reason.text,'完整论证说明');has(reason.html,'步骤节选');has(reason.text,'…');lacks(reason.text,'5. ');lacks(reason.text,'第6条末尾')
- T.eq(card.ai.reason,original);T.eq(V.fullReasonContent(card).text,original);has(V.fullReasonContent(card).html,'第6条末尾')
- T.is_true(#reason.text<1500);lacks(v.pages[1].html,'作者怎样说明')
+ for _,line in ipairs(lines) do has(reason.html,'<p>'..line..'</p>');has(reason.text,line) end
+ lacks(reason.html,'步骤节选');lacks(reason.text,'…');lacks(reason.text,'更多 →')
+ T.eq(card.ai.reason,original);has(reason.text,'第6条末尾');lacks(v.pages[1].html,'作者怎样说明')
 end)
-test('RV24 conforming four-step reason remains whole and previews have explicit ellipses',function()
- local steps={};for i=1,4 do steps[i]=i..'. '..string.rep('甲',50)..'完整句。' end
- local original=table.concat(steps,'\n\n');local card={book='测试',ai={claim=string.rep('乙',400),reason=original,transfer='推广',question='自查'}}
- local v=V.content(card,'author');for _,line in ipairs(steps) do has(v.pages[2].text,line) end
- lacks(v.pages[2].html,'步骤节选');has(v.pages[1].text,string.rep('乙',240)..'…');T.eq(card.ai.reason,original)
+test('RV24 original two-paragraph claim and complete reasoning links stay intact',function()
+ local card={book='原创示例',ai={claim='作者认为，频繁打断会带来恢复思路的成本，而不只是占用时间。\n\n较复杂的任务需要维持多条线索，因此更需要连续注意。作者据此建议保护完整时段，但仍需结合工作场景判断。',
+ reason='1. 作者先描述被打断后恢复思路的过程，由此把讨论对象从干扰持续时间扩展到恢复成本。\n\n2. 作者比较简单任务与复杂任务：后者依赖更多同时保持的线索，因此更容易受到连续打断的影响。\n\n3. 基于这种差异，作者提出保护完整工作时段的建议；这是需要结合具体工作验证的安排，并非所有任务通用的规则。',transfer='推广',question='自查'}}
+ local v=V.content(card,'author');has(v.pages[1].text,card.ai.claim);has(v.pages[2].text,card.ai.reason)
+ lacks(v.text,'节选');lacks(v.text,'预览');lacks(v.text,'…');local _,count=v.pages[1].html:gsub('<p>','');T.eq(count,2)
 end)
-test('RV25 complete reason menu is offline and preserves both stored fields and source access',function()
+test('RV25 more menu has no hidden full-text routes and does not call AI or mutate content',function()
  local shown,calls
  calls=0
  package.loaded['ui.themes.widgets.list']={new=function(_,o) o.show=function() shown=o end;return o end}
  package.loaded['ui.themes.widgets.text_viewer']={new=function(_,o) o.show=function() shown=o end;return o end}
- package.loaded['zhiye.store']={save=function() error('preview must not save') end}
- package.loaded.ai={jsonExtract=function() calls=calls+1;error('preview must not call AI') end}
+ package.loaded['zhiye.store']={save=function() error('display must not save') end}
+ package.loaded.ai={jsonExtract=function() calls=calls+1;error('display must not call AI') end}
  package.loaded['zhiye.ui']=nil
  local U=require('zhiye.ui')
  local original=string.rep('原有论证与条件。',120)..'完整结束'
- local card={book='测试',chapter='范围',scope='range',quote='原文',thought='我的想法',ai={claim='主旨',reason=original,transfer='推广',question='自查'}}
- U.more(card,function() error('preview must not regenerate') end)
- local source,full
- for _,item in ipairs(shown.items) do if item.text=='完整论证说明' then full=item elseif item.text=='查看范围' then source=item end end
- T.not_nil(source);T.not_nil(full);full.callback();T.eq(shown.text,original);has(shown.html,'完整结束')
- T.eq(card.ai.reason,original);T.eq(card.thought,'我的想法');T.eq(calls,0)
+ local card={book='测试',chapter='范围',scope='range',quote='原文',thought='我的想法',ai={claim=original,reason=original,transfer='推广',question='自查'}}
+ U.more(card,function() error('display must not regenerate') end)
+ local source
+ for _,item in ipairs(shown.items) do
+  T.is_false(item.text=='完整论证说明' or item.text=='完整作者说明')
+  if item.text=='查看范围' then source=item end
+ end
+ T.not_nil(source);T.eq(card.ai.reason,original);T.eq(card.ai.claim,original);T.eq(card.thought,'我的想法');T.eq(calls,0)
+ T.is_nil(V.needsAuthorPreview);T.is_nil(V.fullAuthorContent);T.is_nil(V.fullReasonContent)
 end)
 print('READING VIEW CASES '..count)

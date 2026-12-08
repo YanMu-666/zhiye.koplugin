@@ -23,7 +23,7 @@ python3 tools/package.py
 
 ## 打包和发布
 
-`python3 tools/package.py` 校验版本与 Lua 语法，生成与 `_meta.lua` 版本一致的包（当前为 `dist/zhiye.koplugin-v0.6.1.zip`）及 `.sha256`。ZIP 根目录只有 `zhiye.koplugin/`，只打包 Lua、README 和许可证；不包含测试、配置、密钥或阅读卡。
+`python3 tools/package.py` 校验版本与 Lua 语法，生成与 `_meta.lua` 版本一致的包（当前为 `dist/zhiye.koplugin-v0.6.2.zip`）及 `.sha256`。ZIP 根目录只有 `zhiye.koplugin/`，只打包 Lua、README 和许可证；不包含测试、配置、密钥或阅读卡。
 
 每次发布同步 `_meta.lua` 与版本记录，通过离线 CI 和真机界面检查。创建 `v<版本>` 标签后，发布工作流先执行离线测试，再打包并创建 GitHub Release。标签必须与 `_meta.lua` 的版本一致。提交格式沿用 Moon 的 `:sparkles: feat(...)` / `:bug: fix(...)` 约定。
 

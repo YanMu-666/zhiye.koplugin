@@ -59,30 +59,31 @@ test('OUTPUT reading budgets distinguish selection and chapter range',function()
         U.analyze(card(kind,'range'));T.eq(last.payload.max_tokens,4500);reply(kind)
     end
 end)
-test('PROMPT one-page author outline and explicit paragraph contract',function()
+test('PROMPT complete two-paragraph explanation applies to every reading scope',function()
     for _,scope in ipairs({'selection','chapter','range'}) do
         local c=card(nil,scope~='selection' and scope or nil);local messages=M.messages(c);local p=messages[1].content
-        yes(p:find('作者说了什么',1,true));yes(p:find('不超过240个汉字',1,true))
-        for _,label in ipairs({'主旨：','观察','解释','比较','并列','场景一：','应用：','前提：','两个换行符'}) do yes(p:find(label,1,true)) end
-        for _,old in ipairs({'450 字','700 字','一至三句'}) do no(p:find(old,1,true)) end
-        yes(p:find('不把先后顺序当成因果',1,true));yes(p:find('四个字符串字段',1,true))
-        yes(messages[2].content:find(c.quote,1,true))
+        local claim=assert(p:match('(claim写约两段.-)\nreason写'))
+        for _,label in ipairs({'完整、精炼','180至260个汉字','第一段','核心判断','第二段','关键区分','适用范围','重要限定',
+            '两个换行符','连贯完整句','不重述长故事','不硬凑'}) do yes(claim:find(label,1,true)) end
+        no(p:find('以主旨加要点清楚呈现',1,true));no(p:find('claim只保留一条主旨',1,true))
+        yes(p:find('不得截句',1,true));yes(p:find('用省略号代替未讲完的内容',1,true));yes(p:find('不得指向',1,true))
+        yes(p:find('四个字符串字段',1,true));yes(messages[2].content:find(c.quote,1,true))
     end
 end)
-test('PROMPT compact reasoning keeps concrete support and relation types in every scope',function()
+test('PROMPT few complete reasoning stages preserve evidence and keep transfer unchanged',function()
+    local transfer='transfer先用“可迁移机制：”写一小段，再写1至2个其他领域的“场景一：”“场景二：”区块，明确是AI延伸，不冒充作者观点。每个场景分别换行写“应用：”和“前提：”，区块间两个换行符。总计不超过400个汉字。不要把机制、场景、应用和前提拼成一整段，也不要重复claim。'
     for _,scope in ipairs({'selection','chapter','range'}) do
         local c=card(nil,scope~='selection' and scope or nil);local before=JSON.encode(c)
         local p=M.messages(c)[1].content
-        local reason=assert(p:match('(reason只选.-)\ntransfer'))
-        for _,expected in ipairs({'3至4个','整体不超过240个汉字','每点不超过65个汉字','完整句','具体论据',
-            '支撑、承接或并列','合并同类论据','关键限定','真实逻辑类型','不为凑步骤虚构因果'}) do yes(reason:find(expected,1,true)) end
-        no(reason:find('400个汉字',1,true));no(reason:find('3至5个',1,true))
-        yes(p:find('claim只保留一条主旨和2至3个关键要点，总计不超过240个汉字',1,true))
-        yes(p:find('可迁移机制：',1,true));yes(p:find('场景一：',1,true));yes(p:find('应用：',1,true));yes(p:find('前提：',1,true))
+        local reason=assert(p:match('(reason写.-)\nclaim和reason'))
+        for _,expected in ipairs({'2至3个完整论证环节','简单材料1至2个','180至240个汉字','多个完整句','具体依据',
+            '支撑、对比或并列','合并同类论据','关键限定','真实逻辑类型','不为凑步骤虚构因果'}) do yes(reason:find(expected,1,true)) end
+        no(reason:find('每点不超过65',1,true));no(reason:find('3至4个',1,true))
+        yes(p:find(transfer,1,true));yes(p:find('不把先后顺序当成因果',1,true))
         T.eq(JSON.encode(c),before)
     end
 end)
-test('FIELDS one-page reasoning target does not reject or truncate longer existing answers',function()
+test('FIELDS concise reasoning target does not reject or truncate longer existing answers',function()
     local reason='1. 观察：'..string.rep('原有说明及限定。',90)..'\n\n2. 并列补充：保留完整旧说明。'
     local value={claim='主旨',reason=reason,transfer='推广',question='自查'}
     local parsed=assert(M.analysis(value,true));T.eq(parsed.reason,reason);T.eq(value.reason,reason)

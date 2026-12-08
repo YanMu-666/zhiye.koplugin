@@ -51,67 +51,21 @@ local function flowing(s)
     end
     return table.concat(out)
 end
-local function reasoning(s)
-    local out={}
-    for line in flowing(s):gmatch('[^\r\n]+') do out[#out+1]=p(line) end
-    return table.concat(out,'\n')
-end
-function V.needsAuthorPreview(c)
-    return not c.kind and c.ai and #chars(c.ai.claim)>240 or false
-end
-local function opening(s)
-    local all=chars(s)
-    local last=math.min(#all,240)
-    for i=last,160,-1 do
-        if all[i]=='。' or all[i]=='！' or all[i]=='？' then last=i;break end
-    end
-    return table.concat(all,'',1,last)..(last<#all and '…' or '')
-end
-function V.fullAuthorContent(c)
-    local value=c.ai and c.ai.claim or ''
-    return {html='<html><body><h1>完整作者说明</h1>'..reasoning(value)..'</body></html>',
-        text=value,css=V.css}
-end
-local function reasonOutline(value)
-    local raw=tostring(value or '')
-    -- Recognize real numbered steps before taking excerpts. Avoid the prose
-    -- formatter's sentence wrapping, which must not invent additional steps.
-    local separated=raw
+local function numbered(s)
+    s=tostring(s or '')
+    -- Keep full sentences and existing paragraphs. Only restore breaks before
+    -- actual numbered steps; never split a step by its character count.
     for _,stop in ipairs({'。','；','！','？','\n'}) do
-        separated=separated:gsub('('..stop..')%s*(%d+%.%s+)', '%1\n%2')
-        separated=separated:gsub('('..stop..')%s*(%d+、)', '%1\n%2')
-    end
-    local blocks={}
-    for line in separated:gmatch('[^\r\n]+') do
-        line=line:match('^%s*(.-)%s*$')
-        if line~='' then
-            local numbered=line:match('^%d+%.%s+') or line:match('^%d+、')
-            if numbered or #blocks==0 then blocks[#blocks+1]=line
-            else blocks[#blocks]=blocks[#blocks]..' '..line end
+        local function separate(mark,gap,step)
+            if gap:find('\n',1,true) then return mark..gap..step end
+            return mark..(mark=='\n' and '\n' or '\n\n')..gap..step
         end
+        s=s:gsub('('..stop..')(%s*)(%d+%.%s+)', separate)
+        s=s:gsub('('..stop..')(%s*)(%d+、)', separate)
     end
-    local excerpt,shortened={},#blocks>4
-    local limit=#chars(raw)<=240 and 240 or 60
-    for i=1,math.min(#blocks,4) do
-        local all=chars(blocks[i]);local ending=math.min(#all,limit)
-        if #all>limit then
-            for j=limit,math.min(24,limit),-1 do
-                if all[j]=='。' or all[j]=='！' or all[j]=='？' or all[j]=='；' then ending=j;break end
-            end
-            shortened=true
-        end
-        local line=table.concat(all,'',1,ending)
-        if ending<#all then line=line..'…' end
-        if not line:match('^%d+%.%s+') and not line:match('^%d+、') then line=i..'. '..line end
-        excerpt[#excerpt+1]=line
-    end
-    return excerpt,shortened
+    return s
 end
-function V.fullReasonContent(c)
-    local value=c.ai and c.ai.reason or ''
-    return {html='<html><body><h1>完整论证说明</h1>'..reasoning(value)..'</body></html>',text=value,css=V.css}
-end
-V.css=[[body{color:#000;background:#fff;line-height:1.6;} h1{font-size:120%;font-weight:normal;margin:0 0 .4em;} h2{font-size:110%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} h3{font-size:95%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} p{margin:.4em 0 .8em;font-weight:normal;} .meta{font-size:85%;border-bottom:1px solid #000;padding-bottom:.6em;} .source{font-size:90%;border-left:2px solid #000;padding-left:.7em;margin:.7em 0 1em;} .item{margin-bottom:1.2em;} .preview-note{font-size:85%;} .reading-page h1{font-size:100%;margin:0 0 .2em;} .reading-page h2{margin:.5em 0 .3em;} .reading-page .meta{padding-bottom:.3em;} .own{border-top:1px solid #000;padding-top:.6em;}]]
+V.css=[[body{color:#000;background:#fff;line-height:1.6;} h1{font-size:120%;font-weight:normal;margin:0 0 .4em;} h2{font-size:110%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} h3{font-size:95%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} p{margin:.4em 0 .8em;font-weight:normal;} .meta{font-size:85%;border-bottom:1px solid #000;padding-bottom:.6em;} .source{font-size:90%;border-left:2px solid #000;padding-left:.7em;margin:.7em 0 1em;} .item{margin-bottom:1.2em;} .reading-page h1{font-size:100%;margin:0 0 .2em;} .reading-page h2{margin:.5em 0 .3em;} .reading-page .meta{padding-bottom:.3em;} .own{border-top:1px solid #000;padding-top:.6em;}]]
 function V.content(c,view)
     if not c.kind and view=='author' then
         local claim=V.content(c,'claim')
@@ -159,28 +113,10 @@ function V.content(c,view)
         for _,v in ipairs(sections) do
             local value=result[v[2]] or '尚未生成逻辑推广，可点「再理解」更新。'
             local heading=v[1]
-            local preview=view=='claim' and v[2]=='claim' and V.needsAuthorPreview(c)
-            if preview then value=opening(value);heading=heading..' · 开头预览' end
-            local body=(v[2]=='reason' or v[2]=='transfer' or (view=='claim' and v[2]=='claim')) and reasoning(value) or paragraphs(value)
-            local section='<h2>'..heading..'</h2>'..body
-            if preview then
-                local hint='开头预览；完整内容见「更多 → 完整作者说明」。'
-                section=section..'<p class="preview-note">'..hint..'</p>'
-                value=value..'\n\n'..hint
-            end
-            if view=='reason' then
-                local lines,shortened=reasonOutline(value)
-                value=table.concat(lines,'\n\n')
-                section='<h2>'..heading..(shortened and ' · 步骤节选' or '')..'</h2>'
-                for _,line in ipairs(lines) do section=section..p(line) end
-                if shortened then
-                    local hint='按原顺序摘取步骤开头；完整论证见「更多 → 完整论证说明」。'
-                    section=section..'<p class="preview-note">'..hint..'</p>'
-                    value=value..'\n\n'..hint
-                end
-            end
+            local displayed=v[2]=='reason' and numbered(value) or v[2]=='transfer' and flowing(value) or value
+            local section='<h2>'..heading..'</h2>'..paragraphs(displayed)
             out[#out+1]=section
-            plain[#plain+1]=heading..'\n'..((v[2]=='reason' or v[2]=='transfer') and flowing(value) or value)
+            plain[#plain+1]=heading..'\n'..displayed
         end
     end
     if (view~='claim' and view~='reason') or c.kind then

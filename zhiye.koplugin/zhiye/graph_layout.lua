@@ -67,11 +67,10 @@ function L.build(a,metrics)
         for _,e in ipairs(ranked) do if e.from==from and reaches(e.to,target,seen) then return true end end
         return false
     end
-    local causal={}
     for i,l in ipairs(a.links or {}) do
         edge(l.from,l.to,'L'..i,true,l.relation,l.relation=='解释' or l.relation=='相关')
         if l.relation=='因果' and not reaches(l.to,l.from) then
-            local e={from=l.from,to=l.to};ranked[#ranked+1]=e;causal[#causal+1]=e
+            local e={from=l.from,to=l.to};ranked[#ranked+1]=e
         end
     end
     -- Semantic rank excludes artificial conjunction controls.
@@ -82,18 +81,26 @@ function L.build(a,metrics)
         end
         if not changed then break end
     end
-    -- Reveal depth remains premises -> conjunction -> conclusion, independently
-    -- of the compact physical geometry. Pure causal chains still use one step per node.
-    local reveal={}
-    for _,e in ipairs(out.edges) do if e.ref:sub(1,1)=='R' then reveal[#reveal+1]=e end end
-    for _,e in ipairs(causal) do reveal[#reveal+1]=e end
-    for _=1,#out.nodes do
-        local changed=false
-        for _,e in ipairs(reveal) do local s,t=out.by[e.from],out.by[e.to]
-            if t.show_at<=s.show_at then t.show_at=s.show_at+1;changed=true end
-        end
-        if not changed then break end
+    -- Three teaching stages are presentation roles, not graph depth. Never add
+    -- intermediate claims merely to fill a stage; all geometry below stays fixed.
+    local incoming_role,outgoing_role={},{}
+    local function role(from,to) outgoing_role[from]=true;incoming_role[to]=true end
+    for _,g in ipairs(a.arguments or {}) do for _,id in ipairs(g.premises) do role(id,g.conclusion) end end
+    local causal_count=0
+    for _,link in ipairs(a.links or {}) do
+        if link.relation=='因果' then role(link.from,link.to);causal_count=causal_count+1 end
     end
+    out.inference_count=#(a.arguments or {});out.causal_count=causal_count
+    out.premise_count=0;out.conclusion_count=0
+    for _,v in ipairs(real) do
+        if not incoming_role[v.id] then
+            v.show_at=1;v.role=outgoing_role[v.id] and 'premise' or 'independent'
+            if outgoing_role[v.id] then out.premise_count=out.premise_count+1 end
+        elseif outgoing_role[v.id] then v.show_at=2;v.role='intermediate'
+        else v.show_at=3;v.role='conclusion';out.conclusion_count=out.conclusion_count+1 end
+    end
+    for _,v in ipairs(gates) do v.show_at=2;v.role='joint' end
+    out.steps=#real>0 and 3 or 1
     local levels,maxrank={},0
     for _,v in ipairs(real) do levels[v.rank]=levels[v.rank] or {};table.insert(levels[v.rank],v);maxrank=math.max(maxrank,v.rank) end
     -- Stable neighbor ordering; long edges influence ordering without visible dummy nodes.
@@ -216,7 +223,7 @@ function L.build(a,metrics)
         for i=1,#out.edges do lanes[#lanes+1]=minbox-20-i*12;lanes[#lanes+1]=maxbox+20+i*12 end
         for _,x in ipairs(lanes) do candidate({start,{x,e.depart},{x,e.arrive},finish}) end
         assert(best,'Cannot route relation '..e.ref..' without crossing a node')
-        e.points=best;e.show_at=math.max(s.show_at,t.show_at)
+        e.points=best;e.show_at=2 -- stage 2 shows real relations into unrevealed conclusion outlines
         for i=2,#best do routed[#routed+1]={best[i-1],best[i]} end
     end
     -- One label per non-joint edge; a joint argument is labeled on its control.
@@ -265,6 +272,23 @@ function L.build(a,metrics)
     end
     out.width=maxx-minx+64;out.height=maxy-miny+48
     return out
+end
+function L.stage(g,step)
+    if #g.nodes==0 then return '无可展开内容','原文未识别到可绘制的推导。' end
+    local names={'前提与依据','推导关系','结论'}
+    local name=names[step] or '全图'
+    if g.inference_count==0 and g.causal_count==0 then
+        local hint=step==1 and '展示已有命题；未识别推导前提。'
+            or step==2 and (#g.edges>0 and '只有补充关系，不把解释或相关当推导。' or '没有推导关系；不补造连线。')
+            or '未识别推导结论；保留已有命题。'
+        return name,hint
+    end
+    if step==1 then
+        return name,g.premise_count==0 and '未识别独立起点；不把循环关系当作依据。' or '点命题查看完整内容及原文依据。'
+    elseif step==2 then return name,'点「关系」核对依据与推导；结论下一步展开。'
+    elseif g.conclusion_count==0 then return name,'没有独立的末端结论；不为凑步骤新增命题。'
+    elseif g.inference_count==0 then return name,'展开已有结果状态；因果说明不等于必然证明。' end
+    return name,'展开原图结论；保留作者批评与推理缺口。'
 end
 function L.fit(g,w,h) return math.min(w/g.width,h/g.height) end
 function L.clamp(view,g,w,h)

@@ -285,15 +285,16 @@ test('BU24 failed upgrade preserves old plan and an over-budget overview cannot 
     T.not_nil(item(p.buttons,'详细用量'));T.eq(ran,before_run);T.eq(ai_calls,before_ai)
     Engine.upgrade=nil;plan=previous
 end)
-test('BU25 complete author preview opens offline and leaves current reading tab intact',function()
+test('BU25 reading shows complete old author content without extra full-text controls',function()
     local c={id=string.rep('b',32),book='旧阅读卡',chapter='范围',scope='range',quote='原文',thought='我的理解',stance='未表态',
-        ai={claim=string.rep('原有长说明必须保留。',80)..'原有末尾',reason='原有论证',transfer='独立推广',question='问题'}}
+        ai={claim=string.rep('原有长说明必须保留。',80)..'原有末尾',reason='1. 原有论证。\n\n2. 完整结论。',transfer='独立推广',question='问题'}}
     local original=M.copy(c);local before_ai,before_save=ai_calls,card_saved
-    local p=Reader.openCard(c);has(p.text,'开头预览');p:selectView('transfer')
-    item(p.buttons,'更多').callback();T.not_nil(item(shown.items,'查看范围'));local full=item(shown.items,'完整作者说明');T.not_nil(full)
-    full.callback();T.eq(shown.title,'完整作者说明');T.eq(shown.text,c.ai.claim);has(shown.html,'原有末尾')
-    shown:close();T.eq(p.selected,'transfer');has(p.text,'独立推广');T.is_nil(p.closed)
-    T.eq(c.ai.claim,original.ai.claim);T.eq(c.thought,original.thought);T.eq(ai_calls,before_ai);T.eq(card_saved,before_save)
-    c.ai.claim='较短说明';Reader.more(c,function() end);T.is_nil(item(shown.items,'完整作者说明'));T.not_nil(item(shown.items,'查看范围'))
+    local p=Reader.openCard(c);has(p.text,'原有末尾');has(p.text,'完整结论');T.is_nil(p.text:find('开头预览',1,true))
+    p:selectView('transfer');item(p.buttons,'更多').callback()
+    T.is_nil(item(shown.items,'完整作者说明'));T.is_nil(item(shown.items,'完整论证说明'));T.not_nil(item(shown.items,'查看范围'))
+    T.eq(p.selected,'transfer');has(p.text,'独立推广');T.is_nil(p.closed)
+    T.eq(c.ai.claim,original.ai.claim);T.eq(c.ai.reason,original.ai.reason);T.eq(c.thought,original.thought)
+    T.eq(ai_calls,before_ai);T.eq(card_saved,before_save)
 end)
+
 print('BOOK UI CASES '..cases)

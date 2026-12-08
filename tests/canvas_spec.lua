@@ -341,5 +341,66 @@ test('C72 partial crowded graph retains critical fallback warning',function()
  local rendered=table.concat(texts,'\n')
  yes(rendered:find('条连线标签见',1,true));yes(rendered:find('批评/缺口',1,true));yes(rendered:find('1 组未绘制',1,true))
 end)
+test('C73 simple independent inference still reveals in exactly three stages',function()
+ local a=graph();a.nodes={a.nodes[1],a.nodes[3]};a.arguments[1].premises={'n1'};a.arguments[1].mode='独立支持'
+ local before=require('json').encode(a);local g=L.build(a)
+ A.eq(g.steps,3);A.eq(g.by.n1.show_at,1);A.eq(g.by.n3.show_at,3);A.eq(g.edges[1].show_at,2)
+ A.eq(#g.nodes,2);A.eq(#g.edges,1);A.eq(require('json').encode(a),before)
+ A.eq(L.stage(g,1),'前提与依据');A.eq(L.stage(g,2),'推导关系');A.eq(L.stage(g,3),'结论')
+end)
+test('C74 every existing intermediate appears in stage two without adding levels',function()
+ local a={nodes={},arguments={},links={}};for i=1,7 do a.nodes[i]={id='n'..i} end
+ for i=1,6 do a.arguments[i]={premises={'n'..i},conclusion='n'..(i+1),mode='独立支持',status='作者认可'} end
+ local g=L.build(a);A.eq(g.steps,3);A.eq(#g.nodes,7);A.eq(g.by.n1.show_at,1);A.eq(g.by.n7.show_at,3)
+ for i=2,6 do A.eq(g.by['n'..i].show_at,2);A.eq(g.by['n'..i].role,'intermediate') end
+ for _,e in ipairs(g.edges)do A.eq(e.show_at,2) end
+end)
+test('C75 joint controls and supplements are real second-stage relations',function()
+ local a=graph();a.links={{from='n3',to='n1',relation='反驳'},{from='n2',to='n1',relation='解释'}}
+ local g=L.build(a);A.eq(g.by['@1'].show_at,2);A.eq(g.by.n1.show_at,1);A.eq(g.by.n2.show_at,1);A.eq(g.by.n3.show_at,3)
+ for _,e in ipairs(g.edges)do A.eq(e.show_at,2) end
+ A.eq(#g.nodes,4);A.eq(#g.edges,5);yes(g.edges[5].secondary)
+end)
+test('C76 noninferential graphs and feedback never manufacture conclusions',function()
+ local a=graph();a.arguments={};a.links={{from='n1',to='n2',relation='解释'}}
+ local g=L.build(a);A.eq(g.steps,3);A.eq(g.conclusion_count,0)
+ for _,v in ipairs(g.nodes)do A.eq(v.show_at,1) end
+ local _,note=L.stage(g,3);yes(note:find('未识别推导结论',1,true));local _,middle=L.stage(g,2);yes(middle:find('不把解释或相关当推导',1,true))
+ a.nodes={a.nodes[1],a.nodes[2]};a.links={{from='n1',to='n2',relation='因果'},{from='n2',to='n1',relation='因果'}}
+ g=L.build(a);A.eq(g.steps,3);A.eq(g.conclusion_count,0);A.eq(g.premise_count,0)
+ A.eq(g.by.n1.show_at,2);A.eq(g.by.n2.show_at,2);local _,cycle=L.stage(g,1);yes(cycle:find('不把循环关系当作依据',1,true))
+end)
+test('C77 second stage renders only conclusion placeholders and preserves actual nodes',function()
+ local cc=M.copy(c);cc.analysis.arguments[1].mode='独立支持';cc.analysis.arguments[1].premises={'n1'}
+ local v=Canvas:new{card=cc};local before=require('json').encode(cc);local geometry=require('json').encode(v.graph)
+ local old=package.loaded['ui/widget/textboxwidget'].new;local texts={}
+ package.loaded['ui/widget/textboxwidget'].new=function(_,o) texts[#texts+1]=o.text;return fakeText(nil,o) end
+ local buffer={paintRect=function()end,paintBorder=function()end,blitFrom=function()end}
+ for step=1,3 do
+  texts={};v.stepping=true;v.step=step;v:draw(buffer,0,0);local rendered=table.concat(texts,'\n')
+  yes(rendered:find(step..'/3 '..L.stage(v.graph,step),1,true));yes(rendered:find(cc.analysis.nodes[1].text,1,true))
+  if step==2 then yes(rendered:find('结论待展开',1,true));no(rendered:find(cc.analysis.nodes[3].text,1,true))
+  elseif step==1 then no(rendered:find('结论待展开',1,true));no(rendered:find(cc.analysis.nodes[3].text,1,true))
+  else yes(rendered:find(cc.analysis.nodes[3].text,1,true));no(rendered:find('结论待展开',1,true)) end
+ end
+ package.loaded['ui/widget/textboxwidget'].new=old
+ A.eq(require('json').encode(cc),before);A.eq(require('json').encode(v.graph),geometry)
+ local n=v.graph.by.n3;A.is_nil(L.hit(v.graph,n.x+2,n.y+2,2));A.eq(L.hit(v.graph,n.x+2,n.y+2,3),n)
+end)
+test('C78 relationship details explain actual premises method evidence and conclusion',function()
+ local v=Canvas:new{card=M.copy(c)};v:relations();shown.items[1].callback()
+ for _,term in ipairs({'前提与依据','推导关系','结论','原文依据','演绎','三段论','两条前提共同支持结论','原文'})do yes(shown.text:find(term,1,true))end
+ for _,n in ipairs(c.analysis.nodes)do yes(shown.text:find(n.text,1,true))end
+ v:details(v.graph.by['@1']);yes(shown.text:find(c.analysis.nodes[3].text,1,true));yes(shown.text:find('原文依据',1,true))
+end)
+test('C79 empty graph stays empty when step controls or physical keys are used',function()
+ local cc=M.copy(c);cc.analysis={nodes={},arguments={},links={},note='原文只有叙述。'}
+ local v=Canvas:new{card=cc};A.eq(v.graph.steps,1);no(v.stepping);yes(v:advance(1));yes(v:onGraphPage(-1));no(v.stepping);A.eq(#v.graph.nodes,0)
+ local _,note=L.stage(v.graph,1);yes(note:find('未识别',1,true))
+end)
+test('C80 graph prompt requests concrete explanation without inventing three inference layers',function()
+ local messages=X.messages('graph',c);local prompt=messages[1].content
+ yes(prompt:find('具体采用了哪些依据',1,true));yes(prompt:find('不要求三层推断',1,true));yes(prompt:find('不得为凑展示阶段新增',1,true))
+end)
 print('CANVAS CASES '..cases)
 

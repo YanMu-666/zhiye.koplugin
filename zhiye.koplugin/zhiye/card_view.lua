@@ -11,19 +11,83 @@ local function paragraphs(s)
     end
     return table.concat(out,'\n')
 end
+-- Formatting is display-only. Insert paragraph breaks without rewriting saved
+-- wording, and count UTF-8 characters rather than cutting multibyte text.
+local function chars(s)
+    local out={}
+    for ch in tostring(s or ''):gmatch('[%z\1-\127\194-\244][\128-\191]*') do out[#out+1]=ch end
+    return out
+end
+local function flowing(s)
+    s=tostring(s or '')
+    local labels={'可迁移的机制','可迁移机制','应用场景一','应用场景二','应用场景三','应用场景四',
+        '适用前提','必要前提','场景一','场景二','场景三','场景四','应用：','应用:','前提：','前提:'}
+    -- One left-to-right pass prefers the longest label at the same position.
+    -- It cannot split 场景一 inside an already matched 应用场景一.
+    local marked,at={},1
+    while at<=#s do
+        local first,matched
+        for _,label in ipairs(labels) do
+            local pos=s:find(label,at,true)
+            if pos and (not first or pos<first or (pos==first and #label>#matched)) then first,matched=pos,label end
+        end
+        if not first then marked[#marked+1]=s:sub(at);break end
+        marked[#marked+1]=s:sub(at,first-1);marked[#marked+1]='\n\n';marked[#marked+1]=matched
+        at=first+#matched
+    end
+    s=table.concat(marked)
+    -- Numbering only follows a boundary; decimal values such as 3.14 stay whole.
+    for _,stop in ipairs({'。','；','！','？','\n'}) do
+        s=s:gsub('('..stop..')(%s*)(%d+%.%s+)', '%1\n\n%3')
+        s=s:gsub('('..stop..')(%s*)(%d+、)', '%1\n\n%3')
+    end
+    local out,n={},0
+    for _,ch in ipairs(chars(s)) do
+        out[#out+1]=ch
+        n=ch=='\n' and 0 or n+1
+        if n>=110 and (ch=='。' or ch=='！' or ch=='？' or ch==';' or ch=='；') then
+            out[#out+1]='\n\n';n=0
+        end
+    end
+    return table.concat(out)
+end
 local function reasoning(s)
     local out={}
-    for line in tostring(s or ''):gmatch('[^\r\n]+') do out[#out+1]=p(line) end
+    for line in flowing(s):gmatch('[^\r\n]+') do out[#out+1]=p(line) end
     return table.concat(out,'\n')
 end
-V.css=[[body{color:#000;background:#fff;line-height:1.6;} h1{font-size:120%;font-weight:normal;margin:0 0 .4em;} h2{font-size:110%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} h3{font-size:95%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} p{margin:.4em 0 .8em;font-weight:normal;} .meta{font-size:85%;border-bottom:1px solid #000;padding-bottom:.6em;} .source{font-size:90%;border-left:2px solid #000;padding-left:.7em;margin:.7em 0 1em;} .item{margin-bottom:1.2em;} .own{border-top:1px solid #000;padding-top:.6em;}]]
+function V.needsAuthorPreview(c)
+    return not c.kind and c.ai and #chars(c.ai.claim)>240 or false
+end
+local function opening(s)
+    local all=chars(s)
+    local last=math.min(#all,240)
+    for i=last,160,-1 do
+        if all[i]=='。' or all[i]=='！' or all[i]=='？' then last=i;break end
+    end
+    return table.concat(all,'',1,last)
+end
+function V.fullAuthorContent(c)
+    local value=c.ai and c.ai.claim or ''
+    return {html='<html><body><h1>完整作者说明</h1>'..reasoning(value)..'</body></html>',
+        text=value,css=V.css}
+end
+V.css=[[body{color:#000;background:#fff;line-height:1.6;} h1{font-size:120%;font-weight:normal;margin:0 0 .4em;} h2{font-size:110%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} h3{font-size:95%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} p{margin:.4em 0 .8em;font-weight:normal;} .meta{font-size:85%;border-bottom:1px solid #000;padding-bottom:.6em;} .source{font-size:90%;border-left:2px solid #000;padding-left:.7em;margin:.7em 0 1em;} .item{margin-bottom:1.2em;} .reading-reason{page-break-before:always;} .preview-note{font-size:85%;} .own{border-top:1px solid #000;padding-top:.6em;}]]
 function V.content(c,view)
     local M=require('zhiye.model')
     -- The omitted view preserves the original single-document API for callers
     -- other than the new reader tabs, including existing concept/graph cards.
     local split=not c.kind and (view=='author' or view=='transfer')
-    local plain={'《'..c.book..'》\n'..(c.chapter or '选段')..' · AI 参考'}
-    local out={'<html><body><h1>'..esc(c.book)..'</h1><div class="meta">'..esc(c.chapter or '选段')..' · AI 参考</div>'}
+    local title,scope=c.book,c.chapter or '选段'
+    if split then
+        local name=chars(title)
+        if #name>24 then title=table.concat(name,'',1,23)..'…' end
+        if #chars(scope)>28 then
+            scope=(c.scope=='range' or c.scope=='chapter') and '所选范围 · 更多查看完整范围' or '所选原文 · 更多查看完整原文'
+        end
+    end
+    local plain={'《'..title..'》\n'..scope..' · AI 参考'}
+    local out={'<html><body><h1>'..esc(title)..'</h1><div class="meta">'..esc(scope)..' · AI 参考</div>'}
     local partial=M.partialNote(c)
     if partial then out[#out+1]='<h2>部分结果 · 需核对</h2>'..p(partial) end
     local note=M.recoveryNote(c)
@@ -48,8 +112,19 @@ function V.content(c,view)
             or {{'作者说了什么','claim'},{'作者怎样说明','reason'},{'逻辑推广 · AI 延伸','transfer'},{'想一想','question'}}
         for _,v in ipairs(sections) do
             local value=result[v[2]] or '尚未生成逻辑推广，可点「再理解」更新。'
-            out[#out+1]='<h2>'..v[1]..'</h2>'..(v[2]=='reason' and reasoning(value) or paragraphs(value))
-            plain[#plain+1]=v[1]..'\n'..value
+            local heading=v[1]
+            local preview=view=='author' and v[2]=='claim' and V.needsAuthorPreview(c)
+            if preview then value=opening(value);heading=heading..' · 开头预览' end
+            local body=(v[2]=='reason' or v[2]=='transfer' or (view=='author' and v[2]=='claim')) and reasoning(value) or paragraphs(value)
+            local section='<h2>'..heading..'</h2>'..body
+            if preview then
+                local hint='开头预览；完整内容见「更多 → 完整作者说明」。'
+                section=section..'<p class="preview-note">'..hint..'</p>'
+                value=value..'\n\n'..hint
+            end
+            if view=='author' and v[2]=='reason' then section='<div class="reading-reason">'..section..'</div>' end
+            out[#out+1]=section
+            plain[#plain+1]=heading..'\n'..((v[2]=='reason' or v[2]=='transfer') and flowing(value) or value)
         end
     end
     if view~='author' or c.kind then
@@ -70,7 +145,7 @@ end
 function V.bookContent(job,view)
     local title=type(job.book)=='string' and job.book or job.title or '全书逻辑总结'
     local cv=job.coverage or {}
-    local coverage=job.coverage_text
+    local coverage=job.mode=='overview' and '关键片段概览 · 未阅读全文 · AI 参考' or job.coverage_text
     if not coverage then
         coverage=type(cv.loaded)=='number' and type(cv.total)=='number'
             and ('已载入已识别材料 '..cv.loaded..' / '..cv.total..' 份 · AI 参考')

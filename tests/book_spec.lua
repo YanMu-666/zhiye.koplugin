@@ -4,257 +4,185 @@ package.loaded.json=require('support.json_stub')
 local M=require('zhiye.model');local R=require('zhiye.range');local B=require('zhiye.book');local P=require('zhiye.book_model');local S=require('zhiye.book_store')
 local hash=require('ffi/sha2').md5
 local temp=os.tmpname();os.remove(temp)
-local root=require('support.config').dir()..'/zhiye-book-'..temp:match('[^/]+$')
-S.root=function() return root end
-local queue={};package.loaded['ui/uimanager']={nextTick=function(_,fn) queue[#queue+1]=fn end}
-local function drain()
- local n=0;while #queue>0 do local f=table.remove(queue,1);f();n=n+1;assert(n<20000,'async loop') end
-end
+S.root=function()return require('support.config').dir()..'/zhiye-overview-'..temp:match('[^/]+$')end
+local queue={};package.loaded['ui/uimanager']={nextTick=function(_,fn)queue[#queue+1]=fn end}
+local function drain()local n=0;while #queue>0 do local f=table.remove(queue,1);f();n=n+1;assert(n<20000)end end
 local cfg={ai_model='deepseek-flash',ai_endpoint='https://api.deepseek.com/v1',ai_api_key='NEVER_SAVE_KEY'}
-package.loaded['utils.settings']={get=function() return cfg end}
-local connected=true;package.loaded['ui/network/manager']={isConnected=function() return connected end}
+package.loaded['utils.settings']={get=function()return cfg end}
+local connected,configured=true,true
+package.loaded['ui/network/manager']={isConnected=function()return connected end}
 local requests,deliveries,cancels={}, {},0
-package.loaded.ai={isConfigured=function() return true end,jsonExtract=function(messages,opts,cb)
- requests[#requests+1]={messages=messages,options=opts};deliveries[#deliveries+1]=cb
- return {cancel=function() cancels=cancels+1 end}
+package.loaded.ai={isConfigured=function()return configured end,jsonExtract=function(messages,opts,cb)
+ requests[#requests+1]={messages=messages,options=opts};deliveries[#deliveries+1]=cb;return {cancel=function()cancels=cancels+1 end}
 end}
-local function context(name,source)
- local toc={};for i in ipairs(source) do toc[i]={idx=i,title=i==1 and '引言' or ('第'..i..'章'),uid='chapter-'..i} end
- local document={};return {book=name,stable_id=name,source_id='synthetic',chapter_mode=true,toc=toc,current=1,document=document,ui={document=document},texts=source}
+local function context(name,source,titles,depths)
+ local toc={};for i in ipairs(source)do toc[i]={idx=i,uid='chapter-'..i,title=titles and titles[i] or (i==1 and '引言' or '第'..(i-1)..'章'),depth=depths and depths[i] or 1}end
+ local doc={};local c={book=name,stable_id=name,source_id='synthetic',chapter_mode=true,toc=toc,current=1,document=doc,ui={document=doc},texts=source};R.buildNodes(c);return c
 end
 local originalLoad=R.load
-R.load=function(ctx,first,last,cb)
- T.eq(first,last)
- local s=ctx.texts[first]
- if s==false then cb(nil,'injected missing') else cb({quote='WRAPPER '..s,sections={{text=s}},has_images=ctx.images}) end
- return {cancel=function() end}
-end
-local function prepared(ctx)
- local job,err;B.prepare(ctx,function(j,e) job,err=j,e end);drain();return job,err
-end
+R.load=function(c,first,last,cb) T.eq(first,last);if c.texts[first]==false then cb(nil,'injected missing')else cb({sections={{text=c.texts[first]}},has_images=c.images})end;return {cancel=function()end}end
+local function prepared(c)local j,e;B.prepare(c,function(a,b)j,e=a,b end);drain();return j,e end
 local function response(req)
- local user=req.messages[2].content
- local source=user:match('正文开始\n(.-)\n正文结束$')
- if source then
-  local q=source:match('[^\n]+') or source
-  if #q>100 then local finish=100;while q:byte(finish+1)>=128 and q:byte(finish+1)<192 do finish=finish-1 end;q=q:sub(1,finish) end
-  return {summary='完整材料的内容归纳。',role='说明本部分的作用。',concepts='概念：在本处的含义。',claims={{text='作者陈述的观点。',origin='作者主张',evidence={q}}}}
- end
- local start=assert(user:find('{',1,true));local data=require('json').decode(user:sub(start))
- local refs={};for id in pairs(data.evidence) do refs[#refs+1]=id end;table.sort(refs)
- while #refs>5 do table.remove(refs) end
- if req.messages[1].content:find('framework',1,true) then
-  return {overview='作者整本书的内容，包含主要区分与论述。',thesis='整书主旨的AI归纳。',overview_refs=refs,thesis_refs=refs,
-   framework={{title='解释与应用',summary='本部分讲了什么。',connection='从解释转向应用，不自动构成因果。',refs=refs}},
-   conclusions={{origin='作者主张',statement='完整结论。',explanation='主要依据及适用范围。',refs=refs}}}
- end
- return {summary='综合所有子材料的内容。',role='本部分的作用。',concepts='概念总结。',claims={{text='合并的观点。',origin='AI归纳',refs=refs}}}
+ local s=req.messages[2].content;local start=assert(s:find('{',1,true));local d=require('json').decode(s:sub(start));local refs={}
+ for _,v in ipairs(d.samples)do for _,p in ipairs(v.parts)do refs[#refs+1]=p.id end end
+ while #refs>18 do table.remove(refs)end
+ return {overview='根据引言和首尾片段组织全书内容。',thesis='片段支持的主旨归纳。',overview_refs=refs,thesis_refs=refs,
+  framework={{title='解释与应用',summary='已读片段如何展开。',connection='先解释，再讨论应用。',refs=refs}},
+  conclusions={{origin='AI归纳',statement='仅依据所给片段的结论。',explanation='未确认章节中间是否有其他限定。',refs=refs}}}
 end
-local function finish(job)
- local result,err;B.run(job,nil,function(j,e) result,err=j,e end);drain()
- local n=0
- while #deliveries>0 do
-  local cb=table.remove(deliveries,1);local req=requests[#requests];cb(response(req));drain();n=n+1;assert(n<10000)
- end
- return result,err
-end
-local cases=0
-local function test(name,fn) fn();cases=cases+1;print('PASS '..name) end
-local base=context('全文完整夹具',{'引言包含作者的讨论主题。','第二章包含论点、限定与反例。'})
+local function finish(j)local result,err;B.run(j,nil,function(a,b)result,err=a,b end);drain();while #deliveries>0 do table.remove(deliveries,1)(response(requests[#requests]));drain()end;return result,err end
+local function read(path)local f=assert(io.open(path));local s=f:read('*a');f:close();return s end
+local cases=0;local function test(name,fn)fn();cases=cases+1;print('PASS '..name)end
+local base=context('片段概览基础夹具',{'引言讨论全书主题。',string.rep('开头讨论。',100)..'MIDDLE_MUST_NOT_SEND'..string.rep('结尾限定。',100)})
 local job
-test('B01 preflight uses every full TOC material and no AI',function()
- job=assert(prepared(base));T.eq(#job.materials,2);T.eq(#requests,0);T.eq(job.coverage.loaded,2);T.eq(job.coverage.intro,1)
- T.eq(S.source(job.materials[1].source_hash),base.texts[1]);T.eq(job.bytes,#base.texts[1]+#base.texts[2]);T.eq(job.status,'ready')
+test('O01 preparation reads boundary snapshots but sends no AI request',function()
+ job=assert(prepared(base));T.eq(job.mode,'overview');T.eq(#requests,0);T.eq(#job.materials,2);T.eq(job.selection.chapters_total,1)
+ T.eq(S.source(job.materials[2].source_hash),base.texts[2]);T.is_true(job.selection.intro_complete);T.is_true(S.valid(job))
 end)
-test('B02 plan counts first extraction and synthesis requests',function()
- local p=B.plan(job);T.is_true(p.ready);T.eq(p.requests_total,3);T.eq(p.requests_remaining,3);T.eq(p.model,'deepseek-flash')
- T.is_true(p.retry_note:find('重试',1,true));T.is_nil(p.price);T.eq(p.output_tokens_per_request,3500)
+test('O02 plan is exactly one request and distinguishes sent versus source bytes',function()
+ local p=B.plan(job);T.is_true(p.ready);T.eq(p.requests_total,1);T.eq(p.requests_remaining,1);T.eq(p.extract_requests_total,0)
+ T.eq(p.source_bytes,job.bytes);T.is_true(p.selected_bytes<p.source_bytes);T.is_true(p.request_bytes<=65536);T.eq(p.mode,'overview')
 end)
-test('B03 exact quote validation rejects mutated evidence without rewriting',function()
- local m=job.materials[1];local c=m.chunks[1];local raw=response{messages=P.extractionMessages(job,m,c,base.texts[1])}
- raw.claims[1].evidence={'原文没有这句话。'};local v,e=P.validateExtract(raw,m,c,base.texts[1],string.rep('a',32));T.is_nil(v);T.is_true(e:find('逐字',1,true))
+test('O03 single request includes complete outline and excludes middle text and secrets',function()
+ local r,e=finish(job);T.is_nil(e);T.eq(r.status,'complete');T.eq(#requests,1);T.is_nil(requests[1].options.model)
+ T.eq(requests[1].options.max_tokens,P.overview_output_tokens);T.is_false(requests[1].messages[2].content:find('MIDDLE_MUST_NOT_SEND',1,true))
+ T.is_false(requests[1].messages[2].content:find('source_hash',1,true));T.is_false(requests[1].messages[2].content:find('NEVER_SAVE_KEY',1,true))
+ T.is_true(job.result.coverage_note:find('未阅读',1,true) or job.result.coverage_note:find('未阅读全文',1,true))
+ for _,ev in pairs(r.result.evidence)do T.is_true(ev.sampled);T.is_true(S.source(ev.source_hash):find(ev.quote,1,true))end
 end)
-test('B04 full run preserves source links and never overrides model',function()
- local result,err=finish(job);T.is_nil(err);T.eq(result.status,'complete');T.eq(#requests,3);T.is_true(result.result.overview:find('作者',1,true))
- for _,req in ipairs(requests) do T.is_nil(req.options.model);T.eq(req.options.stream,false) end
- local e=result.result.evidence[result.result.conclusions[1].refs[1]];T.not_nil(e);T.not_nil(S.source(e.source_hash));T.is_true(S.source(e.source_hash):find(e.quote,1,true))
+test('O04 stored result recovery requires neither network nor credentials',function()
+ local j=assert(prepared(base));configured=false;connected=false;local before=#requests
+ local r,e=finish(j);configured=true;connected=true;T.is_nil(e);T.eq(#requests,before);T.eq(r.status,'complete')
 end)
-test('B05 reopening reuses final cache with zero new requests',function()
- local old=#requests;local again=assert(prepared(base));T.eq(again.status,'complete');T.eq(B.plan(again).requests_remaining,0)
- connected=false;local result,err=finish(again);connected=true;T.is_nil(err);T.eq(result.status,'complete');T.eq(#requests,old)
+test('O05 notes and original result survive reopening and export states sampling',function()
+ job.thought='我的想法';job.stance='部分认同';job.reason='个人理由';job.user_saved=true;assert(B.save(job))
+ local j=assert(prepared(base));T.eq(j.thought,'我的想法');T.eq(j.reason,'个人理由');T.is_true(j.user_saved)
+ local path=assert(B.export(j));local s=read(path);T.is_true(s:find('关键片段概览，未阅读全文',1,true));T.is_true(s:find('我的想法',1,true))
 end)
-test('B06 personal judgement and export survive preflight',function()
- job.thought='自己的判断不会进入请求。';job.reason='个人理由';job.stance='部分认同';job.user_saved=true;T.is_true(B.save(job))
- local again=assert(prepared(base));T.eq(again.thought,job.thought);T.eq(again.reason,'个人理由');T.eq(again.user_saved,true)
- local path=assert(B.export(again));local f=assert(io.open(path));local s=f:read('*a');f:close();T.is_true(s:find('自己的判断',1,true));T.is_true(s:find('叙述框架',1,true))
- for _,req in ipairs(requests) do T.is_false(req.messages[2].content:find(job.thought,1,true)) end
+test('O06 source changes and model changes create separate immutable jobs',function()
+ local c=M.copy(base);c.texts[2]=c.texts[2]..'追加结尾';local j=assert(prepared(c));T.is_false(j.id==job.id)
+ cfg.ai_model='custom-model';local k=assert(prepared(base));T.is_false(k.id==job.id);T.is_false(B.plan(job).ready);cfg.ai_model='deepseek-flash'
+ T.not_nil(B.get(job.id).result);T.eq(B.get(job.id).thought,'我的想法')
 end)
-test('B07 changing one chapter reuses unaffected extraction but invalidates synthesis',function()
- local changed=M.copy(base);changed.texts[2]='第二章正文被更新，需要重新提炼。';local v=assert(prepared(changed));T.is_false(v.id==job.id)
- T.eq(B.plan(v).requests_remaining,2);T.eq(B.get(job.id).thought,job.thought);T.not_nil(B.get(job.id).result)
+test('O07 true chapters own their short lead and nested section body',function()
+ local c=context('层级章节夹具',{'第一部分 原理','第1章 起点',string.rep('首段正文甲。',200)..'MIDDLE_HIDDEN'..string.rep('末段正文乙。',200),'第2章 下一章','第二章正文。'},
+  {'第一部分 原理','第1章 起点','第一节 深入','第2章 下一章','第二节 内容'},{1,2,3,2,3})
+ local j=assert(prepared(c));T.eq(j.selection.chapters_total,2);T.eq(#j.selection.samples,2)
+ local a=j.selection.samples[1];T.eq(a.title,'第1章 起点');T.eq(a.parts[1].material,j.materials[3].id);T.eq(a.parts[#a.parts].material,j.materials[3].id)
+ local wire=P.overviewMessages(j,j.selection.samples);T.is_false(wire[2].content:find('MIDDLE_HIDDEN',1,true));T.eq(#j.outline,5)
 end)
-test('B08 changed provider model creates separate job and old summary remains readable',function()
- cfg.ai_model='custom-small';local v=assert(prepared(base));T.is_false(v.id==job.id);T.eq(B.plan(v).requests_remaining,3)
- T.not_nil(B.get(job.id).result);T.is_false(B.plan(job).ready);cfg.ai_model='deepseek-flash'
+test('O08 structural-only headings never become evidence and exclusions are listed',function()
+ local c=context('结构与附属材料夹具',{'版权文字。','赞誉内容。','第一部分','真正正文。'}, {'版权信息','本书赞誉','第一部分','第1章'},{1,1,1,2})
+ local j=assert(prepared(c));T.eq(#j.selection.samples,1);T.is_true(j.selection.sampling_note:find('版权信息',1,true));T.is_true(j.selection.sampling_note:find('本书赞誉',1,true))
+ local msg,ev=P.overviewMessages(j,j.selection.samples);T.is_false(msg[2].content:find('版权文字',1,true))
+ for _,e in pairs(ev)do T.is_false(e.material==j.materials[3].id)end
 end)
-test('B09 incomplete materials persist a manifest and prohibit AI',function()
- local c=context('缺章夹具',{'可读取的完整文字。',false});local j,e=prepared(c);T.not_nil(j);T.not_nil(e);T.eq(j.status,'incomplete');T.eq(#j.coverage.missing,1)
- local before=#requests;local result,err;B.run(j,nil,function(v,x)result,err=v,x end);drain();T.not_nil(err);T.eq(#requests,before);T.eq(B.get(j.id).coverage.loaded,1)
+test('O09 all visible anchors remain in ordered outline',function()
+ local c=context('锚点目录夹具',{'引言。','正文。'});c.toc[2].anchors={{title='章内甲',depth=2},{title='章内乙',depth=3}};R.buildNodes(c)
+ local j=assert(prepared(c));T.eq(#j.outline,4);T.eq(j.outline[3].title,'章内甲');T.eq(j.outline[4].title,'章内乙');T.is_true(j.outline_complete)
 end)
-test('B10 pause ignores a late response and resumes only unfinished work',function()
- local j=assert(prepared(context('暂停夹具',{'第一部分完整内容。','第二部分完整内容。'})))
- local h=B.run(j,nil,function() end);drain();local cb=table.remove(deliveries,1);cb(response(requests[#requests]));drain()
- local late=table.remove(deliveries,1);h.cancel();local before=#requests;late(response(requests[#requests]));drain()
- T.eq(#requests,before);T.eq(j.status,'paused');T.is_true(cancels>0);T.eq(B.plan(j).requests_remaining,2)
- local r,e=finish(B.get(j.id));T.is_nil(e);T.eq(r.status,'complete');T.eq(#requests,before+2)
+test('O10 oversized introduction is explicitly sampled within the exact wire budget',function()
+ local c=context('长引言夹具',{string.rep('引言首中尾。',20000),string.rep('正文。',1000)})
+ local j=assert(prepared(c));T.is_false(j.selection.intro_complete);T.is_true(j.selection.request_bytes<=65536)
+ T.is_true(j.selection.sampling_note:find('引言超过输入预算',1,true));T.eq(B.plan(j).request_bytes,P.overviewBytes(j,j.selection.samples))
 end)
-test('B11 failed final synthesis retains cached chapters for retry',function()
- local j=assert(prepared(context('综合失败夹具',{'完整正文。'})))
- B.run(j,nil,function() end);drain();table.remove(deliveries,1)(response(requests[#requests]));drain();table.remove(deliveries,1)({});drain()
- T.eq(j.status,'failed');T.eq(B.plan(j).requests_remaining,1);local before=#requests;T.is_nil(select(2,finish(j)));T.eq(#requests,before+1)
+test('O11 UTF8 edge sampling preserves exact source spans without overlap',function()
+ local c=context('多字节夹具',{'引言。',string.rep('甲𠮷乙。',400)})
+ local j=assert(prepared(c));for _,sample in ipairs(j.selection.samples)do for _,p in ipairs(sample.parts)do
+  T.eq(#p.text,p.last-p.first+1);T.eq(S.source(p.source_hash):sub(p.first,p.last),p.text);T.is_false(p.text:byte(1)>=128 and p.text:byte(1)<192)
+ end end
 end)
-test('B12 mid-job model changes stop before another request',function()
- local j=assert(prepared(context('变更模型夹具',{'第一部分。','第二部分。'})))
- B.run(j,nil,function() end);drain();local before=#requests;cfg.ai_model='other';table.remove(deliveries,1)(response(requests[#requests]));drain()
- T.eq(#requests,before);T.eq(j.status,'failed');cfg.ai_model='deepseek-flash'
-end)
-test('B13 UTF8 chunking covers every source byte without broken character',function()
- local s=string.rep('甲𠮷乙\n',4000);local chunks=assert(P.split(s,37));local out={}
- for _,c in ipairs(chunks) do local p=s:sub(c.first,c.last);out[#out+1]=p;T.is_true(#p<=37);T.is_false(p:byte(1)>=128 and p:byte(1)<192) end
- T.eq(table.concat(out),s)
-end)
-test('B14 long chapters and many chapters include merge calls in plan',function()
- local c=context('长书夹具',{string.rep('段落很长。\n',3000),'第二章。','第三章。','第四章。','第五章。'})
- local j=assert(prepared(c));local p=B.plan(j);T.is_true(#j.materials[1].chunks>1);T.is_true(p.requests_total>#j.materials+1)
- local result,err=finish(j);T.is_nil(err);T.eq(result.status,'complete')
-end)
-test('B15 source snapshot corruption blocks requests and preserves results',function()
- local j=assert(prepared(context('损坏材料夹具',{'原本完整的材料。'})));local before=#requests
- T.is_true(S.source(j.materials[1].source_hash,'corrupted'));local err;B.run(j,nil,function(_,e)err=e end);drain()
- T.not_nil(err);T.eq(#requests,before)
-end)
-test('B16 invented synthesis evidence ID is rejected',function()
- local raw={overview='内容',thesis='主旨',overview_refs={'invented'},thesis_refs={'invented'},framework={{}},conclusions={{}}}
- T.is_nil(P.validateMerge(raw,{},true))
-end)
-test('B17 persisted jobs do not contain credentials',function()
- local f=assert(io.open(S.root()..'/jobs/'..job.id..'.json'));local s=f:read('*a');f:close();T.is_false(s:find('NEVER_SAVE_KEY',1,true));T.is_false(s:find('ai_api_key',1,true))
-end)
-test('B18 local unlisted front matter is included only at verified boundaries',function()
- local doc={getPageXPointer=function()return 'start' end,compareXPointers=function()return 1 end,getTextFromXPointers=function(_,a,b)T.eq(a,'start');T.eq(b,'toc1');return '未编目的前言完整文字。' end}
- local c=context('本地前言夹具',{'第一章完整正文。'});c.chapter_mode=false;c.document=doc;c.ui={rolling=true,document=doc};c.toc[1].xpointer='toc1'
- local j=assert(prepared(c));T.eq(j.coverage.total,2);T.eq(#j.materials,2);T.eq(j.materials[1].kind,'front');T.eq(S.source(j.materials[1].source_hash),'未编目的前言完整文字。')
-end)
-test('B19 unknown local boundaries and PDFs are never treated as full chapters',function()
- local c=context('PDF夹具',{'page text'});c.chapter_mode=false;c.ui.rolling=nil
- local j,e=prepared(c);T.is_nil(j);T.not_nil(e)
-end)
-test('B20 library and find return complete separate persisted versions',function()
- local list,damaged=B.list('全文完整夹具');T.eq(damaged,0);T.is_true(#list>=2);T.not_nil(B.find(base));T.not_nil(B.get(job.id).result)
-end)
-test('B21 completed child regeneration invalidates parent result hashes',function()
- local j=assert(prepared(context('子摘要hash夹具',{'第一章完整内容。','第二章完整内容。'})));assert(finish(j))
- local task=B.tasks(j)[1];local value=assert(S.cache(task,j.policy));value.summary='同一原文的重新提炼，内容确实发生变化。'
- T.is_true(S.cache(task,j.policy,value,{}));T.eq(B.plan(j).requests_remaining,1)
- local before=#requests;local r,e=finish(j);T.is_nil(e);T.eq(#requests,before+1);T.eq(r.status,'complete')
-end)
-test('B22 valid extraction survives failed cache write and is not charged twice',function()
- local j=assert(prepared(context('缓存保存失败夹具',{'已经付费得到的有效原文分析。'})))
- local original=S.cache;local block=true
- S.cache=function(task,policy,value,deps) if value and block then return nil,'disk full' end;return original(task,policy,value,deps) end
- B.run(j,nil,function() end);drain();table.remove(deliveries,1)(response(requests[#requests]));drain()
- T.eq(j.status,'failed');T.not_nil(j.pending);T.not_nil(B.get(j.id).pending)
- block=false;local before=#requests;local r,e=finish(B.get(j.id));S.cache=original
- T.is_nil(e);T.eq(r.status,'complete');T.eq(#requests,before+1);T.is_nil(r.pending)
-end)
-test('B23 final save failure preserves old result and pending replacement',function()
- local j=assert(prepared(context('最终保存失败夹具',{'完整正文与依据。'})));assert(finish(j))
- local old=j.result;local first=B.tasks(j)[1];local v=assert(S.cache(first,j.policy));v.summary='变更已有摘要用于重建上层';assert(S.cache(first,j.policy,v,{}))
- local original=S.save;local block=true
- S.save=function(value) if block and value.status=='complete' and value.result~=old then return nil,'injected final write' end;return original(value) end
- B.run(j,nil,function() end);drain();table.remove(deliveries,1)(response(requests[#requests]));drain()
- T.eq(j.result,old);T.not_nil(j.pending);T.eq(j.status,'failed');T.not_nil(B.get(j.id).result)
- block=false;local before=#requests;local r,e=finish(j);S.save=original;T.is_nil(e);T.eq(#requests,before);T.eq(r.status,'complete')
-end)
-test('B24 pure cache restoration does not require credentials or a network',function()
- local j=B.get(job.id);j.result=nil;j.status='paused';T.is_true(B.save(j))
- local old=package.loaded.ai.isConfigured;package.loaded.ai.isConfigured=function() return false end;connected=false
- local before=#requests;local r,e=finish(j);connected=true;package.loaded.ai.isConfigured=old
- T.is_nil(e);T.not_nil(r.result);T.eq(#requests,before)
-end)
-test('B25 pause write errors are returned to the caller',function()
- local j=assert(prepared(context('暂停保存失败夹具',{'正文完整。'})));local h=B.run(j,nil,function() end);drain()
- local old=S.save;S.save=function()return nil,'no space' end;local ok,err=h.cancel();S.save=old
- T.is_nil(ok);T.eq(err,'no space');T.eq(j.status,'paused');table.remove(deliveries,1)({});drain()
-end)
-test('B26 coverage includes actual missing titles and unconfirmed front matter',function()
- local j=assert(prepared(context('覆盖说明夹具',{'第一章文字。',false})))
- T.is_true(j.coverage_text:find('第2章',1,true));T.is_true(j.coverage_text:find('未确认',1,true));T.is_true(j.coverage_text:find('injected missing',1,true))
-end)
-test('B27 sparse model arrays never silently omit claims',function()
- local m=job.materials[1];local c=m.chunks[1];local raw=response{messages=P.extractionMessages(job,m,c,base.texts[1])}
- raw.claims[3]=M.copy(raw.claims[1]);T.is_nil(P.validateExtract(raw,m,c,base.texts[1],string.rep('b',32)))
- raw.claims[2]=M.copy(raw.claims[1]);raw.claims[1].evidence[3]=raw.claims[1].evidence[1]
- T.is_nil(P.validateExtract(raw,m,c,base.texts[1],string.rep('b',32)))
-end)
-test('B28 corrupted cached quote cannot enter a later synthesis',function()
- local j=assert(prepared(context('伪造引文缓存夹具',{'第一章真实原文。','第二章真实原文。'})));assert(finish(j))
- local task=B.tasks(j)[1];local value=assert(S.cache(task,j.policy));local eid=next(value.evidence)
- value.evidence[eid].quote='FAKE QUOTE NEVER IN SOURCE';assert(S.cache(task,j.policy,value,{}))
- T.eq(B.plan(j).requests_remaining,2);local before=#requests;local r,e=finish(j);T.is_nil(e);T.eq(r.status,'complete')
- for i=before+1,#requests do T.is_false(requests[i].messages[2].content:find('FAKE QUOTE',1,true)) end
- T.is_true(#requests>before)
- for _,ev in pairs(r.result.evidence) do T.is_false(ev.quote:find('FAKE QUOTE',1,true)) end
-end)
-test('B29 damaged coverage and missing manifest items are rejected safely',function()
- local bad=M.copy(job);bad.coverage={};T.is_false(S.valid(bad));T.is_false(B.plan(bad).ready)
- bad=M.copy(job);table.remove(bad.materials);T.is_false(S.valid(bad));T.is_false(B.plan(bad).ready)
- bad=M.copy(job);bad.pending={task_id=B.tasks(job)[1].id,kind='unknown',deps={},result=S.cache(B.tasks(job)[1],job.policy)}
- T.is_false(S.valid(bad))
-end)
-test('B30 cancelling from a progress callback sends no new request',function()
- local j=assert(prepared(context('进度回调暂停夹具',{'完整原文用于暂停测试。'})));local before=#requests
- local handle;handle=B.run(j,function() T.is_true(handle.cancel()) end,function()end);drain()
- T.eq(#requests,before);T.eq(j.status,'paused');T.eq(B.get(j.id).status,'paused')
- local loaded=0;local original=R.load;R.load=function(...) loaded=loaded+1;return original(...) end
- local prep;prep=B.prepare(context('准备阶段暂停夹具',{'不应读入。'}),function() error('cancelled preparation completed') end,function() prep.cancel() end);drain();R.load=original
- T.eq(loaded,0)
-end)
-test('B31 unreadable confirmed front matter blocks whole-book generation',function()
- local doc={getPageXPointer=function()return 'start' end,compareXPointers=function()return 1 end,getTextFromXPointers=function()error('injected read error') end}
- local c=context('读取前言失败夹具',{'第一章完整正文。'});c.chapter_mode=false;c.document=doc;c.ui={rolling=true,document=doc};c.toc[1].xpointer='toc1'
- local j,e=prepared(c);T.not_nil(j);T.not_nil(e);T.eq(j.status,'incomplete');T.eq(j.coverage.total,2);T.eq(#j.coverage.missing,1);T.is_false(B.plan(j).ready)
+test('O12 missing required material blocks any generation',function()
+ local j,e=prepared(context('缺尾夹具',{'引言。',false}));T.not_nil(j);T.not_nil(e);T.eq(j.status,'incomplete');T.is_false(B.plan(j).ready)
  local before=#requests;B.run(j,nil,function(_,err)T.not_nil(err)end);drain();T.eq(#requests,before)
 end)
-test('B32 final synthesis receives an ordered outline with source positions',function()
- local c=context('结构提纲夹具',{'引言提出全书主题。','第一节说明主要内容。','第二节提出应用。'})
- c.path='/private/not-for-model.epub';c.toc[1].depth=1;c.toc[2].depth=2;c.toc[2].volume='第一部分';c.toc[3].depth=2
- local j=assert(prepared(c));local before=#requests;assert(finish(j))
- local req=requests[#requests];T.is_true(#requests>before);local user=req.messages[2].content
- local start=assert(user:find('{',1,true));local data=require('json').decode(user:sub(start));T.eq(#data.outline,3)
- T.eq(data.outline[1].kind,'intro');T.eq(data.outline[2].title,c.toc[2].title);T.eq(data.outline[2].depth,2)
- T.eq(data.outline[2].volume,'第一部分');T.eq(data.outline[3].location,'目录第3项');T.eq(data.outline[3].order,3)
- T.is_false(user:find('/private/',1,true));T.is_true(req.messages[1].content:find('目录顺序本身不是因果关系',1,true))
+test('O13 changed source snapshot or selected middle substitution blocks a request',function()
+ local j=assert(prepared(context('来源损坏夹具',{'引言。','正文。'})));local before=#requests
+ assert(S.source(j.materials[2].source_hash,'corrupted'));T.is_false(B.plan(j).ready)
+ B.run(j,nil,function(_,e)T.not_nil(e)end);drain();T.eq(#requests,before)
+ local k=assert(prepared(context('片段篡改夹具',{'引言。','真实正文。'})));k.selection.samples[2].parts[1].text='伪造正文。'
+ T.is_false(B.plan(k).ready)
 end)
-test('B33 a model change during progress does not dispatch to the new model',function()
- local j=assert(prepared(context('进度回调换模型夹具',{'不可发送到另一个模型。'})));local before=#requests
- B.run(j,function()cfg.ai_model='unexpected-model'end,function()end);drain();cfg.ai_model='deepseek-flash'
- T.eq(#requests,before);T.eq(j.status,'failed')
+test('O14 cancelling in progress dispatches nothing and persists pause',function()
+ local j=assert(prepared(context('回调暂停夹具',{'引言。','正文。'})));local before=#requests;local h
+ h=B.run(j,function()T.is_true(h.cancel())end,function()end);drain();T.eq(#requests,before);T.eq(B.get(j.id).status,'paused')
 end)
-test('B34 source chapters follow the original TOC despite shuffled model refs',function()
- local doc={getPageXPointer=function()return 'start' end,compareXPointers=function()return 1 end,getTextFromXPointers=function()return '目录前说明。' end}
- local c=context('章节排序夹具',{'引言内容。','第一章内容。','第二章内容。','结束语内容。'})
- c.chapter_mode=false;c.document=doc;c.ui={rolling=true,document=doc};c.toc[1].xpointer='toc1'
- c.toc[2].title='第1章';c.toc[3].title='第2章';c.toc[4].title='结束语'
- local j=assert(prepared(c));assert(finish(j));local ids={}
- for id,e in pairs(j.result.evidence) do ids[e.order]=id end
- local shuffled={ids[3],ids[4],ids[1],ids[2],ids[0]};local raw=M.copy(j.result)
- raw.framework[1].refs=shuffled;raw.conclusions[1].refs=shuffled
- local v=assert(P.validateMerge(raw,j.result.evidence,true));local expected='目录前材料（未编目）、引言、第1章、第2章、结束语'
- T.eq(v.framework[1].chapters,expected);T.eq(v.conclusions[1].chapters,expected)
- local first=B.tasks(j)[1];local cached=assert(S.cache(first,j.policy));local eid=next(cached.evidence)
- T.eq(cached.evidence[eid].order,0);cached.evidence[eid].order=4;assert(S.cache(first,j.policy,cached,{}))
- T.is_true(B.plan(j).requests_remaining>=2)
+test('O15 cancellation ignores a late response and allows a fresh attempt',function()
+ local j=assert(prepared(context('迟到结果夹具',{'引言。','正文。'})));local h=B.run(j,nil,function()end);drain();local late=table.remove(deliveries,1)
+ T.is_true(h.cancel());late(response(requests[#requests]));drain();T.eq(j.status,'paused');T.is_nil(j.result)
+ local r,e=finish(j);T.is_nil(e);T.eq(r.status,'complete');T.is_true(cancels>0)
+end)
+test('O16 a model change inside progress cannot send to another model',function()
+ local j=assert(prepared(context('回调换模型夹具',{'引言。','正文。'})));local before=#requests
+ B.run(j,function()cfg.ai_model='other'end,function()end);drain();cfg.ai_model='deepseek-flash';T.eq(#requests,before);T.eq(j.status,'failed')
+end)
+test('O17 malformed or chapter-only references fail without adopting content',function()
+ local j=assert(prepared(context('无效引用夹具',{'引言。','正文。'})));B.run(j,nil,function()end);drain();local r=response(requests[#requests]);r.overview_refs={'c1'}
+ table.remove(deliveries,1)(r);drain();T.eq(j.status,'failed');T.is_nil(j.result)
+end)
+test('O18 cache write failure retains the paid result for zero-request retry',function()
+ local j=assert(prepared(context('缓存写失败夹具',{'引言。','正文。'})));local original=S.cache;local block=true
+ S.cache=function(task,policy,value,deps)if value and block then return nil,'disk full'end;return original(task,policy,value,deps)end
+ B.run(j,nil,function()end);drain();table.remove(deliveries,1)(response(requests[#requests]));drain();T.not_nil(j.pending);T.not_nil(B.get(j.id).pending)
+ block=false;local before=#requests;local r,e=finish(B.get(j.id));S.cache=original;T.is_nil(e);T.eq(#requests,before);T.eq(r.status,'complete')
+end)
+test('O19 final job write failure does not overwrite an old displayed result',function()
+ local j=assert(prepared(context('最终写失败夹具',{'引言。','正文。'})));local original=S.save;local block=true
+ S.save=function(v)if block and v.status=='complete'then return nil,'final save failure'end;return original(v)end
+ B.run(j,nil,function()end);drain();table.remove(deliveries,1)(response(requests[#requests]));drain();T.is_nil(j.result);T.not_nil(j.pending)
+ block=false;local before=#requests;local r,e=finish(j);S.save=original;T.is_nil(e);T.eq(#requests,before);T.not_nil(r.result)
+end)
+test('O20 legacy full tasks remain byte-identical and upgrade never starts AI',function()
+ local c=context('旧任务升级夹具',{'引言。','正文。'});local old=assert(prepared(c));old=M.copy(old);old.mode=nil;old.selection=nil;old.outline=nil
+ old.policy=hash('legacy-full-policy');old.id=hash('legacy-full-job');old.status='failed';old.result=nil;old.thought='旧想法';assert(S.save(old))
+ local path=S.root()..'/jobs/'..old.id..'.json';local before_file=read(path);local before=#requests
+ T.is_true(B.plan(old).upgrade_available);T.is_false(B.plan(old).ready)
+ local new=assert(B.upgrade(old,c));T.eq(new.mode,'overview');T.is_false(new.id==old.id);T.eq(new.thought,'旧想法');T.eq(#requests,before);T.eq(read(path),before_file)
+ T.eq(B.plan(new).requests_remaining,1);T.is_true(new.outline_complete)
+end)
+test('O21 legacy jobs without a current complete directory cannot be upgraded',function()
+ local old=M.copy(job);old.mode=nil;old.selection=nil;old.policy=hash('old2');old.id=hash('old2job');old.result=nil;old.status='failed';assert(S.save(old))
+ local j,e=B.upgrade(old);T.is_nil(j);T.is_true(e:find('完整',1,true));T.not_nil(B.get(old.id))
+end)
+test('O22 corrupt overview manifests reject safely before planning',function()
+ local bad=M.copy(job);bad.selection={};T.is_false(S.valid(bad));T.is_false(B.plan(bad).ready)
+ bad=M.copy(job);bad.selection.samples[1].parts[1].last=0;T.is_false(S.valid(bad))
+ bad=M.copy(job);bad.selection.samples[3]=M.copy(bad.selection.samples[1]);bad.selection.samples[2]=nil;T.is_false(S.valid(bad))
+end)
+test('O23 overview cannot send hidden personal notes or stored credentials',function()
+ local s=read(S.root()..'/jobs/'..job.id..'.json');T.is_false(s:find('NEVER_SAVE_KEY',1,true));T.is_false(s:find('ai_api_key',1,true))
+ local m=P.overviewMessages(job,job.selection.samples);T.is_false(m[2].content:find('我的想法',1,true));T.is_false(m[2].content:find('个人理由',1,true))
+end)
+test('O24 incomplete local front matter is reported rather than claimed read',function()
+ local doc={getPageXPointer=function()return 'start'end,compareXPointers=function()return 1 end,getTextFromXPointers=function()error('read error')end}
+ local c=context('前言边界错误夹具',{'引言。','正文。'});c.chapter_mode=false;c.document=doc;c.ui={rolling=true,document=doc};c.toc[1].xpointer='toc1'
+ local j,e=prepared(c);T.not_nil(e);T.eq(j.status,'incomplete');T.is_false(B.plan(j).ready)
+end)
+test('O25 pause save failures are returned to the caller',function()
+ local j=assert(prepared(context('暂停写失败夹具',{'引言。','正文。'})));local h=B.run(j,nil,function()end);drain()
+ local original=S.save;S.save=function()return nil,'no space'end;local ok,e=h.cancel();S.save=original
+ T.is_nil(ok);T.eq(e,'no space');table.remove(deliveries,1)({});drain()
+end)
+test('O26 preparation cancellation does not continue reading',function()
+ local count=0;local old=R.load;R.load=function(...)count=count+1;return old(...)end
+ local h;h=B.prepare(context('准备暂停夹具',{'引言。','正文。'}),function()error('cancel completed')end,function()h.cancel()end);drain();R.load=old;T.eq(count,0)
+end)
+test('O27 library and find retain old and new jobs independently',function()
+ local items,damaged=B.list('旧任务升级夹具');T.eq(damaged,0);T.is_true(#items>=2);T.not_nil(B.find(base));T.not_nil(B.get(job.id).result)
+end)
+test('O28 a result from different chapter selections cannot bypass dependency checks',function()
+ local a=assert(prepared(context('跨任务结果夹具',{'相同引言。','第一种章尾。'})));assert(finish(a))
+ local b=assert(prepared(context('跨任务结果夹具',{'相同引言。','改变后的章尾。'})));b.result=M.copy(a.result);b.result_deps=M.copy(a.result_deps)
+ T.eq(B.plan(b).requests_remaining,1)
+end)
+test('O29 replacing a valid edge by real middle text invalidates the frozen manifest',function()
+ local j=assert(prepared(context('中段替换夹具',{'引言。',string.rep('首段。',300)..string.rep('中段。',300)..string.rep('尾段。',300)})))
+ local p=j.selection.samples[2].parts[1];local source=S.source(p.source_hash);p.first=3001;p.last=p.first+#p.text-1;p.text=source:sub(p.first,p.last)
+ T.is_true(S.valid(j));T.is_false(B.plan(j).ready)
+end)
+test('O30 changed current chapter boundaries cannot be mixed with an old snapshot',function()
+ local c=context('目录更新夹具',{'引言。','正文。'});local old=assert(prepared(c));old.mode=nil;old.policy=hash('old-chapter-layout');old.id=hash('old-chapter-job');old.result=nil;assert(S.save(old))
+ c.toc[2].title='新目录标题';R.buildNodes(c);local j,e=B.upgrade(old,c);T.is_nil(j);T.not_nil(e)
 end)
 R.load=originalLoad
-print('BOOK CASES '..cases)
+print('BOOK OVERVIEW CASES '..cases)

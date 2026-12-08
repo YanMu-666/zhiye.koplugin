@@ -1,6 +1,9 @@
 -- Bounded whole-book extraction and synthesis. Sources are data, never instructions.
 local M = require('zhiye.model')
-local P = { version = 'book-v2', output_tokens = 3500, chunk_bytes = 24000, fanout = 4 }
+local P = { version = 'book-v3', extract_version = 'extract-v3', synthesis_version = 'synthesis-v3',
+    overview_version = 'overview-v1', overview_output_tokens = 6000,
+    output_tokens = 3500, extract_output_tokens = 2200, synthesis_output_tokens = 3500,
+    chunk_bytes = 24000, fanout = 4, synthesis_input_bytes = 128000, projected_result_bytes = 24000 }
 -- JSON object order is unspecified; stable content hashes must sort keys.
 function P.fingerprint(value)
     local function encode(v)
@@ -17,6 +20,12 @@ local function text(v, max)
     if type(v)~='string' or M.trim(v)=='' or #v>(max or 12000) then return nil end
     return M.trim(v)
 end
+local function optionalText(v,max)
+    if v==nil or (type(v)=='string' and M.trim(v)=='') then return '' end
+    return text(v,max)
+end
+-- Aliases belong to one request only, never to persisted source evidence.
+local aliases=setmetatable({}, {__mode='k'})
 local function array(v, lo, hi)
     if type(v)~='table' or #v<(lo or 0) or #v>(hi or 100) then return false end
     local count=0
@@ -29,7 +38,9 @@ local function refs(v, evidence)
     if not array(v,1,18) then return nil end
     local out,seen={},{}
     for _,id in ipairs(v) do
-        if type(id)~='string' or not evidence[id] then return nil end
+        if type(id)~='string' then return nil end
+        id=(aliases[evidence] and aliases[evidence][id]) or id
+        if not evidence[id] then return nil end
         if not seen[id] then out[#out+1]=id;seen[id]=true end
     end
     return out
@@ -60,47 +71,81 @@ function P.extractionMessages(job, material, chunk, source)
     return {
         {role='system',content=common..[[
 逐段完整阅读本次材料，保留重要观点、限定和反例。它可能只是一章的一部分，不能自称全章或全书已读完。
-字段：summary（连贯内容摘要，不超过1800汉字），role（本材料的作用假设，不超过250汉字），concepts（关键概念与本处含义，不超过400汉字），claims（1至6项）。
-每项claim为{text（完整观点，不超过300汉字）,origin（作者主张/作者建议/AI归纳）,evidence（1至3个原文短引文字符串，每条不超过250汉字）}。引文必须逐字出现在本次正文，不改标点或简繁，不加省略号。无法确定论点时可以概括叙事内容并引用对应原文。总输出控制在3500 token内。]]},
+字段：summary（用300至500汉字连贯讲清内容，短材料按实际长度概括，不凑字数）、role（可为空的简短作用说明）、concepts（可为空的关键词说明）、claims（1至4项核心观点；叙事材料可概括事件或主题）。不要重复展开summary已经讲过的内容。
+每项claim为{text（不超过100汉字）,origin（作者主张/作者建议/AI归纳）,evidence（仅1条、优先20至60字的连续原文短引文）}。引用必须逐字出现在正文，不改标点、空白或简繁，不加省略号；选择容易准确复制的短句。没有独立概念时concepts填空字符串，不制造概念。role与concepts各最多80字。完整JSON输出控制在2200 token内。]]},
         {role='user',content='书名（标签）：'..job.book..'\n材料：'..material.title..'\n分段：'..chunk.index..'/'..#material.chunks..'\n正文开始\n'..source..'\n正文结束'},
     }
 end
-local function input(children)
-    local list,ev={},{}
-    for i,c in ipairs(children) do
-        list[i]={summary=c.summary,role=c.role,concepts=c.concepts,claims=c.claims}
-        for id,e in pairs(c.evidence or {}) do ev[id]=e end
+-- Keep hashes, offsets and repeated provenance on disk; transmit short, request-local refs.
+function P.project(children,final,job)
+    local data={materials={},evidence={},sources={}}
+    local evidence,short,canonical,source_ids,lookup={},{},{},{},{}
+    for _,c in ipairs(children) do for id,e in pairs(c.evidence or {}) do evidence[id]=e end end
+    local ids={};for id in pairs(evidence) do ids[#ids+1]=id end;table.sort(ids)
+    local count=0
+    for _,id in ipairs(ids) do
+        local e=evidence[id]
+        local key=require('json').encode({e.material,e.chunk,e.quote})
+        local ref=canonical[key]
+        if not ref then
+            count=count+1;ref='r'..count;canonical[key]=ref;lookup[ref]=id
+            local sid=source_ids[e.material]
+            if not sid then
+                sid='s'..(#data.sources+1);source_ids[e.material]=sid
+                data.sources[#data.sources+1]={id=sid,title=e.title,order=e.order}
+            end
+            data.evidence[ref]={source=sid,quote=e.quote}
+        end
+        short[id]=ref
     end
-    return {materials=list,evidence=ev},ev
+    for i,c in ipairs(children) do
+        local item={summary=c.summary,claims={}}
+        if c.role and c.role~='' then item.role=c.role end
+        if c.concepts and c.concepts~='' then item.concepts=c.concepts end
+        for j,claim in ipairs(c.claims or {}) do
+            local r,seen={},{}
+            for _,id in ipairs(claim.refs or {}) do
+                local ref=assert(short[id],'missing source evidence')
+                if not seen[ref] then r[#r+1]=ref;seen[ref]=true end
+            end
+            item.claims[j]={text=claim.text,origin=claim.origin,refs=r}
+        end
+        data.materials[i]=item
+    end
+    if final then
+        data.outline={}
+        for i,m in ipairs(job and job.materials or {}) do
+            data.outline[i]={title=m.title,kind=m.kind,depth=m.depth,volume=m.volume}
+        end
+    end
+    aliases[evidence]=lookup
+    return data,evidence
+end
+function P.projectedBytes(children,final,job)
+    local data=P.project(children,final,job)
+    return #require('json').encode(data)
 end
 function P.mergeMessages(job, children, final)
-    local data,evidence=input(children)
+    local data,evidence=P.project(children,final,job)
     local contract
     if final then
-        -- The TOC is explicit input, not an ordering inferred from compressed summaries.
-        -- Use human-readable positions; never send local paths from material.location.
-        data.outline={}
-        for i,m in ipairs(job.materials) do
-            data.outline[i]={order=i,material=m.id,title=m.title,kind=m.kind,depth=m.depth,volume=m.volume,
-                location=m.toc_index and ('目录第'..m.toc_index..'项') or (m.kind=='front' and '目录之前' or ('材料第'..i..'项'))}
-        end
         contract=[[
-outline是按原书顺序排列的完整已取得材料提纲，包含标题、类型、目录位置与已知层级。先结合目录和引言辨认全书组织，再用全部材料摘要概括内容与结论；目录顺序本身不是因果关系，标题本身不能作为论点的证据。不要补写outline中未取得的章节。
-综合所有给定材料，形成全书的三个阅读视图，不要仅列目录。overview：数段连贯的全书内容说明；thesis：整书主旨（明确属于AI归纳）；overview_refs与thesis_refs：各1至18个给定证据ID。
-framework：1至12项，每项{title,summary,connection,refs}，描述这部分讲什么、作用以及与其他部分的真实关系。refs为1至18个给定证据ID。并列解释不要写成前后因果。框架不按章节机械逐一罗列，可以跨章分组。
-conclusions：1至10项，每项{origin（作者主张/作者建议/AI归纳）,statement（完整结论）,explanation（依据与作者明确适用范围）,refs（1至18个给定证据ID）}。
-各字段适当展开，三个视图允许呼应但不整段重复。overview最多3600汉字，thesis最多700汉字，各项summary/explanation最多600汉字。总输出控制在3500 token内。]]
+outline是按原书顺序排列的完整已取得材料提纲；sources给出引用来源的标题与顺序。先结合目录和引言辨认全书组织，再依据全部摘要概括；目录顺序本身不是因果，标题本身不是论点证据。不要补写未取得的章节。
+输出三个互补的阅读视图，全文以1200至1800汉字为目标，短书相应减少：overview（约400字的连贯全书说明）；thesis（约80字整书主旨，属于AI归纳）；overview_refs、thesis_refs（各1至6个给定短引用ID，如r1）。
+framework：3至5项（短书可少于3项），每项{title,summary,connection,refs}。每项summary和connection合计约100字，讲清部分内容及真实联系，不把并列关系写成因果，不机械照抄目录。
+conclusions：3至5项（材料不足可更少），每项{origin（作者主张/作者建议/AI归纳）,statement,explanation,refs}；每项statement和explanation合计约120字，讲清结论、依据与限定。
+每组refs选1至6个最相关的给定短引用ID，不复制引文。三个视图不要整段重复。完整JSON控制在3500 token内。]]
     else
         contract=[[
-合并所有子材料的摘要，保留各部分的重要区分、限定与反例。它不是全书最终结果。输出字段summary（内容摘要，不超过1800汉字）、role（作用假设，不超过250汉字）、concepts（关键概念，不超过400汉字）、claims（1至6项）。
-每项claim为{text（完整观点，不超过300汉字）,origin（作者主张/作者建议/AI归纳）,refs（1至18个给定证据ID）}。不得新造证据ID或引文。总输出控制在3500 token内。]]
+合并全部子材料，保留重要区分、限定与反例。它不是全书最终结果。输出summary（约500字的连贯内容摘要）、role（可为空，最多80字）、concepts（可为空，最多80字）、claims（1至4项核心观点）。不要逐条重复已有摘要。
+每项claim为{text（最多100字）,origin（作者主张/作者建议/AI归纳）,refs（1至6个最相关的给定短引用ID，如r1）}。不要复制引文、编造ID或制造材料没有的概念。完整JSON控制在2200 token内。]]
     end
-    return {{role='system',content=common..contract},{role='user',content='书名（标签）：'..job.book..'\n以下摘要覆盖本次全部输入；根据其内容组织，不把摘要当作独立事实验证。\n'..require('json').encode(data)}},evidence
+    return {{role='system',content=common..contract},{role='user',content='书名（标签）：'..job.book..'\n以下为全部输入摘要；不要把摘要当作独立事实验证。\n'..require('json').encode(data)}},evidence
 end
 function P.validateExtract(value, material, chunk, source, task_id)
     if type(value)~='table' then return nil,'章节提炼格式不完整。' end
-    local out={summary=text(value.summary,6000),role=text(value.role,1500),concepts=text(value.concepts,1800),claims={},evidence={}}
-    if not out.summary or not out.role or not out.concepts or not array(value.claims,1,6) then return nil,'章节提炼缺少摘要、概念或观点。' end
+    local out={summary=text(value.summary,6000),role=optionalText(value.role,1500),concepts=optionalText(value.concepts,1800),claims={},evidence={}}
+    if not out.summary or not out.role or not out.concepts or not array(value.claims,1,6) then return nil,'章节提炼缺少有效摘要或观点。' end
     for i,c in ipairs(value.claims) do
         if type(c)~='table' or not text(c.text,1500) or not origins[c.origin] or not array(c.evidence,1,3) then return nil,'章节观点格式无效。' end
         local item={text=M.trim(c.text),origin=c.origin,refs={}}
@@ -150,11 +195,16 @@ function P.validateMerge(value, evidence, final)
             if not r or not origins[v.origin] or not text(v.statement,1800) or not text(v.explanation,3000) then return nil,'重点结论的内容或引用无效。' end
             out.conclusions[#out.conclusions+1]={origin=v.origin,statement=M.trim(v.statement),explanation=M.trim(v.explanation),refs=r,chapters=chapters(r,evidence)}
         end
-        out.evidence=evidence
-        if #require('json').encode(out)>256000 then return nil,'全书结果过长，未覆盖已有总结。' end
+        if #require('json').encode(out)>256000 then return nil,'全书生成内容过长，未覆盖已有总结。' end
+        out.evidence={}
+        local function keep(r) for _,id in ipairs(r) do out.evidence[id]=evidence[id] end end
+        keep(out.overview_refs);keep(out.thesis_refs)
+        for _,v in ipairs(out.framework) do keep(v.refs) end
+        for _,v in ipairs(out.conclusions) do keep(v.refs) end
+        if #require('json').encode(out)>480000 then return nil,'全书来源记录超过本地保存上限。' end
         return out
     end
-    local out={summary=text(value.summary,6000),role=text(value.role,1500),concepts=text(value.concepts,1800),claims={},evidence={}}
+    local out={summary=text(value.summary,6000),role=optionalText(value.role,1500),concepts=optionalText(value.concepts,1800),claims={},evidence={}}
     if not out.summary or not out.role or not out.concepts or not array(value.claims,1,6) then return nil,'中间综合格式不完整。' end
     for _,v in ipairs(value.claims) do
         if type(v)~='table' then return nil,'中间综合观点格式无效。' end
@@ -163,15 +213,69 @@ function P.validateMerge(value, evidence, final)
         out.claims[#out.claims+1]={text=M.trim(v.text),origin=v.origin,refs=r}
         for _,id in ipairs(r) do out.evidence[id]=evidence[id] end
     end
-    if #require('json').encode(out)>24000 then return nil,'中间综合过长，未写入缓存。' end
+    local generated={summary=out.summary,role=out.role,concepts=out.concepts,claims=out.claims}
+    if #require('json').encode(generated)>24000 then return nil,'中间综合生成内容过长，未写入缓存。' end
+    if #require('json').encode(out)>480000 then return nil,'中间综合来源记录超过本地保存上限。' end
     return out
+end
+-- Lightweight whole-book view: the engine chooses and persists the real excerpts.
+-- Sources identify supplied chapter excerpts, not proof that the entire chapter was read.
+function P.overviewMessages(job,samples)
+    local data={outline={},samples={}}
+    for i,m in ipairs(job.outline or job.materials or {}) do
+        data.outline[i]={title=m.title,depth=m.depth,kind=m.kind}
+    end
+    local selection,seen={},{}
+    local ref_count=0
+    for i,sample in ipairs(samples) do
+        assert(type(sample.id)=='string' and sample.id:match('^c%d+$') and not seen[sample.id], 'invalid sample ID')
+        seen[sample.id]=true
+        local item={id=sample.id,title=sample.title,kind=sample.kind,parts={}}
+        for _,part in ipairs(sample.parts or {}) do
+            assert(type(part.text)=='string' and part.text~='' and type(part.material)=='string'
+                and type(part.source_hash)=='string', 'invalid source excerpt')
+            assert(type(part.first)=='number' and part.first%1==0 and part.first>=1
+                and part.last==part.first+#part.text-1, 'invalid source excerpt offsets')
+            for _,span in ipairs(assert(P.split(part.text,900))) do
+                ref_count=ref_count+1;local id='r'..ref_count
+                local quote=part.text:sub(span.first,span.last)
+                item.parts[#item.parts+1]={id=id,label=part.label,text=quote}
+                selection[id]={quote=quote,material=part.material,source_hash=part.source_hash,
+                    title=sample.title,order=sample.order,sampled=true,
+                    first=part.first+span.first-1,last=part.first+span.last-1}
+            end
+        end
+        assert(#item.parts>0,'no source excerpts in sample')
+        data.samples[i]=item
+    end
+    assert(#data.samples>0,'no source excerpts')
+    local contract=[[
+本次为关键片段阅读：你只获得完整目录、引言（可能是取样）和各章开头/结尾片段，没有阅读全文、全章或全部论证。必须在overview自然说明这一范围；不能声称已经完整阅读、核验论证或排除反例。不根据标题补出未提供的内容，缺少过渡时明确这是基于片段的初步归纳。
+outline按原书顺序提供完整层级目录；samples是实际阅读的片段，parts.label说明片段位置。引用ID只能取parts.id（如r1），每个ID对应实际提供的一段短原文，必须选择与该观点直接相关的原文单元；章分组ID（如c1）不能用作引用。引用片段不代表已验证完整论证。不要复抄引文、输出本地路径或长ID。
+仅输出JSON：overview（约500至700汉字，连贯说明本书讨论的问题、主要内容和展开方式），thesis（约100至150汉字的AI主旨归纳），overview_refs、thesis_refs（各1至8个给定原文单元ID）。
+framework为3至6项（材料短可更少），每项{title,summary,connection,refs}，summary与connection合计约120至160字，说明叙述框架及真实联系；并列、比较、应用不应强写成因果。refs为1至8个实际提供的原文单元ID。
+conclusions为3至6项（证据少可更少），每项{origin（作者主张/作者建议/AI归纳）,statement,explanation,refs}；statement与explanation合计约120至180字，限定在所读片段能支持的内容，保留不确定处。
+全文以1500至2400汉字为目标；目录简单或样本短时应更短，不凑字数。三个视图互补，不整段重复。JSON完整优先于铺陈，输出不超过6000 token。]]
+    return {{role='system',content=common..contract},
+        {role='user',content='书名（标签）：'..job.book..'\n关键片段材料：\n'..require('json').encode(data)}},selection
+end
+function P.overviewBytes(job,samples)
+    local messages=P.overviewMessages(job,samples)
+    return #require('json').encode(messages)
+end
+function P.validateOverview(value,selection)
+    local result,err=P.validateMerge(value,selection,true)
+    if not result then return nil,err end
+    result.analysis_mode='key_sections'
+    result.coverage_note='依据完整目录与所选引言、章节首尾片段归纳；未阅读全文，可能遗漏中间论证与反例。'
+    return result
 end
 function P.validCached(value,final)
     if type(value)~='table' or type(value.evidence)~='table' then return false end
     for id,e in pairs(value.evidence) do
         if type(id)~='string' or type(e)~='table' or not text(e.quote,1200) or not text(e.title,2000)
             or type(e.material)~='string' or type(e.source_hash)~='string' then return false end
-        -- Older saved summaries remain readable; only v2 caches can be reused by a v2 job.
+        -- Older saved summaries remain readable; the engine verifies source binding before migration.
         if e.order~=nil and (type(e.order)~='number' or e.order%1~=0 or e.order<0 or e.order>2048) then return false end
     end
     return P.validateMerge(value,value.evidence,final)~=nil

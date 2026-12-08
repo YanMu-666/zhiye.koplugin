@@ -98,9 +98,13 @@ test('BU02 unready plan has no start or resume action',function()
     T.is_nil(item(p.buttons,'开始分析'));T.is_nil(item(p.buttons,'继续分析'));has(p.text,'暂不发送 AI 请求');has(p.text,'缺少一章')
     T.not_nil(item(p.buttons,'重新检查材料'));plan.ready=true;plan.error=nil
 end)
-test('BU03 only explicit start invokes run and reports output and retry limits',function()
+test('BU03 only explicit start invokes run with technical limits in secondary detail',function()
     local j=job();local p=U.plan(j,ctx);local before=ran
-    has(p.text,'offline-model');has(p.text,'6000 tokens');has(p.text,'可能额外重试');has(p.text,'已经发送的请求仍可能计费')
+    has(p.text,'offline-model');has(p.text,'无需手动输入');has(p.text,'在途请求仍可能计费')
+    T.is_nil(p.text:find('KiB',1,true));T.is_nil(p.text:find('tokens',1,true));T.is_nil(p.text:find('额外重试',1,true))
+    item(p.buttons,'详细用量').callback();local detail=shown
+    has(detail.text,'6000 tokens');has(detail.text,'可能额外重试');has(detail.text,'累计正文量')
+    T.eq(ran,before);T.eq(ai_calls,0);item(detail.buttons,'返回计划').callback();T.is_true(detail.closed);T.is_nil(p.closed)
     T.eq(ran,before);item(p.buttons,'开始分析').callback();T.is_true(p.closed);T.eq(ran,before+1)
     run_progress{stage='chapter',message='第二章',completed=1,total=3}
     T.eq(progress.updates[1].text,'第二章');T.eq(progress.updates[1].done,1);T.eq(ai_calls,0)
@@ -230,5 +234,66 @@ test('BU20 pause error can retry persistence without analysis or losing the erro
     T.is_true(p.closed);T.eq(shown.title,'全书逻辑总结 · 分析计划')
     T.eq(records[j.id].thought,'内存判断不可丢失');T.eq(records[j.id].status,'paused');T.is_nil(records[j.id].user_saved)
     T.eq(ran,before_run);T.eq(ai_calls,before_ai);Engine.run=original
+end)
+test('BU21 legacy cumulative bytes are explained accurately only in details',function()
+    local previous=plan;plan=M.copy(previous);plan.input_bytes=494387
+    local p=U.plan(job(),ctx);T.is_nil(p.text:find('原文输入量',1,true));T.is_nil(p.text:find('482',1,true))
+    item(p.buttons,'详细用量').callback();has(shown.text,'482.8 KiB');has(shown.text,'所有已取得章节文字的合计')
+    has(shown.text,'不是每次请求的输入量');has(shown.text,'无需手动输入');has(shown.text,'不是 token 数或账单')
+    local detail=shown;local before=prepared;item(detail.buttons,'重新检查材料').callback()
+    T.is_true(detail.closed);T.is_true(p.closed);T.eq(prepared,before+1);plan=previous
+end)
+test('BU22 overview plan shows one synthesis and explicit sampling scope without technical clutter',function()
+    local previous=plan;plan=M.copy(previous)
+    plan.mode='overview';plan.requests_total=1;plan.requests_done=0;plan.requests_remaining=1
+    plan.outline_entries=73;plan.chapters_total=30;plan.input_bytes=42000;plan.selected_bytes=42000;plan.source_bytes=494387
+    plan.request_bytes=48000;plan.intro_complete=false;plan.sampling_note='引言未确认完整，正文只取各章首尾。'
+    local p=U.plan(job(),ctx)
+    for _,text in ipairs({'目录 73 项','30 章','综合请求：预计 1 次','已缓存 0 次 · 待做 1 次','无需手动输入','未阅读全文','可能遗漏论证'}) do has(p.text,text) end
+    for _,text in ipairs({'KiB','tokens','UTF-8','价格','逐章提炼后综合'}) do T.is_nil(p.text:find(text,1,true)) end
+    T.eq(#p.buttons,3);T.not_nil(item(p.buttons,'开始分析'));local before_run,before_ai=ran,ai_calls
+    item(p.buttons,'详细用量').callback()
+    has(shown.text,'本次所选片段累计文字量：约 41.0 KiB');has(shown.text,'原书已取得的累计正文量：约 482.8 KiB')
+    has(shown.text,'含目录与分析指令');has(shown.text,'引言未确认完整纳入');has(shown.text,plan.sampling_note)
+    T.eq(ran,before_run);T.eq(ai_calls,before_ai);plan=previous
+end)
+test('BU23 old full job upgrades to a new overview plan without AI or destructive writes',function()
+    local previous=plan;plan=M.copy(previous);plan.ready=false;plan.upgrade_available=true;plan.error='此前全文任务保留。'
+    plan.requests_total=65;plan.requests_done=6;plan.requests_remaining=59
+    local old=job('legacy-full');old.thought='原有判断';records[old.id]=M.copy(old)
+    local upgraded=0;Engine.upgrade=function(value,context)
+        T.eq(value,old);T.eq(context,ctx);upgraded=upgraded+1
+        local new=job('overview-new');new.mode='overview'
+        plan=M.copy(previous);plan.mode='overview';plan.requests_total=1;plan.requests_done=0;plan.requests_remaining=1
+        return new
+    end
+    local p=U.plan(old,ctx);local before_run,before_ai=ran,ai_calls
+    T.not_nil(item(p.buttons,'改用片段概览'));T.is_nil(item(p.buttons,'继续分析'));T.is_nil(item(p.buttons,'开始分析'))
+    has(p.text,'原任务和已有缓存保留');T.is_nil(p.text:find('65',1,true))
+    item(p.buttons,'改用片段概览').callback();T.eq(upgraded,1);T.is_true(p.closed)
+    has(shown.text,'综合请求：预计 1 次');T.not_nil(item(shown.buttons,'开始分析'));T.eq(ran,before_run);T.eq(ai_calls,before_ai)
+    T.eq(old.id,'legacy-full');T.eq(old.thought,'原有判断');T.is_nil(old.mode);T.eq(records[old.id].thought,'原有判断')
+    Engine.upgrade=nil;plan=previous
+end)
+test('BU24 failed upgrade preserves old plan and an over-budget overview cannot start',function()
+    local previous=plan;plan=M.copy(previous);plan.ready=false;plan.upgrade_available=true
+    Engine.upgrade=function() return nil,'材料快照缺失' end
+    local p=U.plan(job(),ctx);local before_run,before_ai=ran,ai_calls
+    item(p.buttons,'改用片段概览').callback();T.eq(shown.title,'未能转换任务');has(shown.text,'材料快照缺失');T.is_nil(p.closed)
+    plan=M.copy(previous);plan.mode='overview';plan.ready=false;plan.error='片段与目录超过单次请求预算，请缩小范围。'
+    p=U.plan(job(),ctx);T.is_nil(item(p.buttons,'开始分析'));T.is_nil(item(p.buttons,'继续分析'));has(p.text,'超过单次请求预算')
+    T.not_nil(item(p.buttons,'详细用量'));T.eq(ran,before_run);T.eq(ai_calls,before_ai)
+    Engine.upgrade=nil;plan=previous
+end)
+test('BU25 complete author preview opens offline and leaves current reading tab intact',function()
+    local c={id=string.rep('b',32),book='旧阅读卡',chapter='范围',scope='range',quote='原文',thought='我的理解',stance='未表态',
+        ai={claim=string.rep('原有长说明必须保留。',80)..'原有末尾',reason='原有论证',transfer='独立推广',question='问题'}}
+    local original=M.copy(c);local before_ai,before_save=ai_calls,card_saved
+    local p=Reader.openCard(c);has(p.text,'开头预览');p:selectView('transfer')
+    item(p.buttons,'更多').callback();T.not_nil(item(shown.items,'查看范围'));local full=item(shown.items,'完整作者说明');T.not_nil(full)
+    full.callback();T.eq(shown.title,'完整作者说明');T.eq(shown.text,c.ai.claim);has(shown.html,'原有末尾')
+    shown:close();T.eq(p.selected,'transfer');has(p.text,'独立推广');T.is_nil(p.closed)
+    T.eq(c.ai.claim,original.ai.claim);T.eq(c.thought,original.thought);T.eq(ai_calls,before_ai);T.eq(card_saved,before_save)
+    c.ai.claim='较短说明';Reader.more(c,function() end);T.is_nil(item(shown.items,'完整作者说明'));T.not_nil(item(shown.items,'查看范围'))
 end)
 print('BOOK UI CASES '..cases)

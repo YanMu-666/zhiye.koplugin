@@ -351,6 +351,12 @@ function U.more(c,refresh)
         {text=(c.scope=="range" or c.scope=="chapter") and "查看范围" or "查看原文",callback=function() viewer{title="原文 · "..(c.chapter or c.book),text=M.sourcePreview(c)}:show() end},
         {text="我的阅读卡",callback=function() U.library() end},
     }
+    if require("zhiye.card_view").needsAuthorPreview(c) then
+        table.insert(items,1,{text="完整作者说明",callback=function()
+            local content=require("zhiye.card_view").fullAuthorContent(c)
+            viewer{title="完整作者说明",html=content.html,text=content.text,css=content.css}:show()
+        end})
+    end
     if c.kind~="concepts" then
         table.insert(items,2,{text="我的立场",callback=function() U.stance(c,refresh) end})
     end

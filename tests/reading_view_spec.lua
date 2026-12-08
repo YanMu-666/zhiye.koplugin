@@ -136,10 +136,15 @@ test('RV11 three whole-book tabs have exact labels and no request dependencies',
  v:selectView('conclusions');has(v.text,job.thought);T.eq(v.tab_buttons[3].variant,'primary')
  local before=freed;v:onCloseWidget();T.eq(freed,before+1);T.is_true(v.closed)
 end)
-test('RV12 long author prose remains complete and never repeats in transfer',function()
+test('RV12 long author prose has an explicit opening preview and complete original access',function()
  local long=string.rep('完整论述与限定。',180)..'末尾不可丢失'
  local card={book='长内容',quote='原文',thought='',ai={claim=long,reason='并列说明',transfer='独立推广',question='自查'}}
- local author=V.content(card,'author');has(author.html,long);has(author.text,long)
+ local author=V.content(card,'author');has(author.html,'开头预览');has(author.text,'更多 → 完整作者说明')
+ lacks(author.html,'末尾不可丢失');lacks(author.text,'末尾不可丢失')
+ T.is_true(V.needsAuthorPreview(card));T.eq(card.ai.claim,long)
+ local full=V.fullAuthorContent(card);has(full.html,'末尾不可丢失');T.eq(full.text,long)
+ has(author.html,'class="reading-reason"');has(author.css,'page-break-before:always')
+ has(V.content(card).text,long) -- Existing export/full-document API remains complete.
  local transfer=V.content(card,'transfer');lacks(transfer.html,'末尾不可丢失');has(transfer.html,'独立推广')
 end)
 test('RV13 provider can change from HTML to plain text without stale markup',function()
@@ -149,5 +154,48 @@ test('RV13 provider can change from HTML to plain text without stale markup',fun
  end}
  T.is_true(v._html_mode);v:selectView('transfer');T.is_false(v._html_mode);T.is_nil(v.html);T.eq(v.pages,3)
  v:turn(1);v:selectView('author');T.is_true(v._html_mode);v:selectView('transfer');T.eq(v.body.position,2)
+end)
+test('RV14 legacy one-paragraph transfer gets semantic paragraphs without changing saved text',function()
+ local original='可迁移机制是：降低无意忽略。应用场景一：学习。采用记录法。适用前提是资源有限。应用场景二：组织。记录率为3.14%。必要前提：有完整记录。'
+ local card={book='测试',thought='我自己的想法',ai={claim='作者主旨',reason='1. 首项。2. 第二项。3、第三项。',transfer=original,question='自查'}}
+ local v=V.content(card,'transfer')
+ has(v.html,'<p>应用场景一：学习。采用记录法。</p>')
+ has(v.html,'<p>适用前提是资源有限。</p>');has(v.html,'<p>应用场景二：组织。记录率为3.14%。</p>')
+ has(v.text,'\n\n应用场景一');has(v.text,'3.14%');has(v.html,card.thought)
+ T.eq(card.ai.transfer,original);lacks(v.html,'作者主旨')
+ local author=V.content(card,'author');has(author.html,'<p>3、第三项。</p>')
+end)
+test('RV15 preview respects Unicode and short author text stays complete',function()
+ local short=string.rep('甲',239)..'。'
+ local card={book='测试',ai={claim=short,reason='说明',transfer='推广',question='自查'}}
+ T.is_false(V.needsAuthorPreview(card));has(V.content(card,'author').text,short)
+ card.ai.claim=string.rep('甲',170)..'。'..string.rep('乙',200)..'终'
+ local v=V.content(card,'author');has(v.text,string.rep('甲',170)..'。');lacks(v.text,'乙')
+ T.eq(V.fullAuthorContent(card).text,card.ai.claim)
+end)
+test('RV16 long legacy prose splits only at sentence boundaries and keeps all characters',function()
+ local original=string.rep('完整保留汉字与限定。',40)..'结束。'
+ local card={book='测试',ai={claim='作者',reason='说明',transfer=original,question='自查'}}
+ local v=V.content(card,'transfer');has(v.html,'。</p>');has(v.html,'<p>完整保留')
+ local rendered=v.text:match('逻辑推广 · AI 延伸\n(.-)\n\n想一想')
+ T.eq(rendered:gsub('\n',''),original);T.eq(card.ai.transfer,original)
+end)
+test('RV17 lightweight overview always discloses limited reading without technical clutter',function()
+ local v=V.bookContent{book='概览书',mode='overview',coverage_text='详细覆盖信息 482 KiB',result={overview='概览',thesis='主旨'}}
+ has(v.html,'关键片段概览 · 未阅读全文');has(v.text,'关键片段概览 · 未阅读全文');lacks(v.html,'482 KiB')
+end)
+test('RV18 new compact labels split without breaking old longer labels',function()
+ local original='机制说明。场景一：个人学习。应用：记下错误。前提：有反馈。应用场景二：团队。适用前提：可核对。场景三：课堂。应用:归纳。前提:可复核。'
+ local card={book='测试',ai={claim='主旨',reason='说明',transfer=original,question='自查'}}
+ local v=V.content(card,'transfer')
+ for _,label in ipairs({'场景一：个人学习。','应用：记下错误。','前提：有反馈。','应用场景二：团队。','适用前提：可核对。','场景三：课堂。','应用:归纳。','前提:可复核。'}) do has(v.html,'<p>'..label..'</p>') end
+ lacks(v.html,'<p>应用</p>');lacks(v.html,'<p>适用</p>');T.eq(card.ai.transfer,original)
+end)
+test('RV19 preview threshold matches 240-character target and range headers stay compact',function()
+ local card={book=string.rep('长书名',20),chapter=string.rep('长范围名称',20),quote='原文',thought='',scope='range',ai={claim=string.rep('甲',241),reason='说明',transfer='推广',question='自查'}}
+ T.is_true(V.needsAuthorPreview(card));local v=V.content(card,'author')
+ has(v.text,'开头预览');has(v.text,'更多查看完整范围');lacks(v.html,card.book);lacks(v.html,card.chapter)
+ has(V.content(card).html,card.book);has(V.content(card).html,card.chapter)
+ T.eq(#card.ai.claim,241*3);T.eq(#card.chapter,#string.rep('长范围名称',20))
 end)
 print('READING VIEW CASES '..count)

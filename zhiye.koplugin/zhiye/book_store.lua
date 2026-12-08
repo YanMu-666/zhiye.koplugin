@@ -64,11 +64,36 @@ function B.valid(job)
         or type(c.images)~='boolean' or not integer(job.bytes,0,64*1024*1024) or job.bytes~=bytes then return false end
     for _,v in ipairs(c.missing) do if type(v)~='table' or type(v.title)~='string' or type(v.error)~='string' then return false end end
     for _,v in ipairs(c.notes) do if type(v)~='string' then return false end end
+    if job.mode~=nil and job.mode~='overview' then return false end
+    if job.mode=='overview' then
+        local s=job.selection
+        if type(s)~='table' or s.version~=1 or not array(s.samples,2049) or #s.samples==0
+            or not array(job.outline,16384) or #job.outline==0 or not integer(s.selected_bytes,1,65536)
+            or s.source_bytes~=job.bytes or not integer(s.request_bytes,1,65536)
+            or not integer(s.chapters_total,0,2049) or s.outline_entries~=#job.outline
+            or type(s.intro_complete)~='boolean' or type(s.sampling_note)~='string' then return false end
+        local total,ids=0,{}
+        for _,sample in ipairs(s.samples) do
+            if type(sample)~='table' or type(sample.id)~='string' or ids[sample.id] or type(sample.title)~='string'
+                or type(sample.kind)~='string' or not integer(sample.order,0,2049) or not array(sample.parts,4096) or #sample.parts==0 then return false end
+            ids[sample.id]=true
+            for _,p in ipairs(sample.parts) do
+                if type(p)~='table' or type(p.text)~='string' or #p.text==0 or type(p.label)~='string'
+                    or not id(p.material) or not id(p.source_hash) or not integer(p.first,1,3*1024*1024)
+                    or not integer(p.last,p.first,3*1024*1024) or p.last-p.first+1~=#p.text then return false end
+                total=total+#p.text
+            end
+        end
+        if total~=s.selected_bytes then return false end
+        for _,n in ipairs(job.outline) do
+            if type(n)~='table' or type(n.title)~='string' or not integer(n.depth,1,2048) or type(n.kind)~='string' then return false end
+        end
+    end
     if job.status=='complete' and (#c.missing>0 or job.result==nil) then return false end
     if job.result~=nil and not P.validCached(job.result,true) then return false end
     if job.pending~=nil and (type(job.pending)~='table' or not id(job.pending.task_id)
-        or not ({extract=true,merge=true,final=true})[job.pending.kind]
-        or type(job.pending.deps)~='table' or not P.validCached(job.pending.result,job.pending.kind=='final')) then return false end
+        or not ({extract=true,merge=true,final=true,overview=true})[job.pending.kind]
+        or type(job.pending.deps)~='table' or not P.validCached(job.pending.result,job.pending.kind=='final' or job.pending.kind=='overview')) then return false end
     return true
 end
 function B.get(key)
@@ -96,7 +121,7 @@ function B.cache(task,policy,value,deps)
     local v=decode(path,512*1024)
     if not v or v.version~=1 or v.id~=task.id or v.policy~=policy or v.kind~=task.kind
         or type(v.deps)~='table' or P.fingerprint(v.deps)~=P.fingerprint(deps)
-        or not P.validCached(v.result,task.kind=='final') then return nil end
+        or not P.validCached(v.result,task.kind=='final' or task.kind=='overview') then return nil end
     return v.result
 end
 function B.list(query)
@@ -124,6 +149,7 @@ function B.export(job)
     local r=job.result
     local out={'# 知页 · 全书逻辑总结','',clean(job.book),'',clean(job.coverage_text),
         '', '## 全书内容','',clean(r.overview),'','### 整书主旨 · AI 归纳','',clean(r.thesis),'','## 叙述框架'}
+    if job.mode=='overview' then table.insert(out,4,'关键片段概览，未阅读全文；结论只基于目录、引言与章节首尾。\n') end
     for _,v in ipairs(r.framework) do
         out[#out+1]='\n### '..clean(v.title)..'\n\n'..clean(v.chapters)..'\n\n'..clean(v.summary)..'\n\n'..clean(v.connection)
     end

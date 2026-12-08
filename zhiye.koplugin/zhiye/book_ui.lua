@@ -36,10 +36,10 @@ function U.open(ctx)
 end
 
 function U.prepare(ctx)
-    if not ctx then return message('请先打开本书','在本书「知页 → 全书逻辑总结」中重新检查材料。已完成的章节提炼会按正文版本复用。') end
+    if not ctx then return message('请先打开本书','在本书「知页 → 全书逻辑总结」中重新检查目录与片段。已保存结果和旧任务仍保留。') end
     local handle,stopped,dialog
     dialog=require('ui.themes.widgets.progress_dialog'):new{
-        title='检查全书材料',text='逐章检查完整文字与目录边界，此阶段不请求 AI。',dismissable=false,cancel_text='停止检查',
+        title='检查全书材料',text='自动准备目录、可获取的引言与章节首尾，无需手动输入文字。此阶段不请求 AI。',dismissable=false,cancel_text='停止检查',
         on_cancel=function()
             stopped=true;if handle and handle.cancel then handle.cancel() end
             toast('已停止检查。再次打开本书可重新检查；此前的分析结果保留。')
@@ -58,31 +58,91 @@ function U.prepare(ctx)
 end
 
 function U.planText(job,plan,err)
-    local lines={'《'..tostring(job.book or '未命名书籍')..'》',
-        plan.coverage_text or job.coverage_text or '材料覆盖情况待确认。',
-        '\n模型：'..tostring(plan.model or '未配置'),
-        '已取得材料：'..tostring(plan.materials_loaded or 0)..' / '..tostring(plan.materials_total or 0),
-        '分析请求：预计 '..tostring(plan.requests_total or 0)..' 次，已完成 '..tostring(plan.requests_done or 0)..' 次，尚需 '..tostring(plan.requests_remaining or 0)..' 次。',
-        string.format('原文输入量：约 %.1f KiB（UTF-8 字节，非 token 数）。',(plan.input_bytes or 0)/1024),
-        '每次最大输出：'..tostring(plan.output_tokens_per_request or '由 Moon 配置')..' tokens。',
-        '\n开始后，将材料发送给 Moon 中配置的 AI 服务。价格未确定，不显示金额估计。',
-        plan.retry_note or 'Moon 的接口兼容与输出截断处理可能额外重试，因此实际请求数可能多于计划。',
-        '\n完成的章节与任务进度自动保留。暂停会停止后续请求，已经发送的请求仍可能计费。'}
+    local lines={'《'..tostring(job.book or '未命名书籍')..'》','模型：'..tostring(plan.model or '未配置')}
+    if plan.upgrade_available then
+        lines[#lines+1]='\n这是此前的全文分析任务。可改用目录与章节首尾生成片段概览；原任务和已有缓存保留。'
+        lines[#lines+1]='转换不请求 AI，之后会先显示新的分析计划。'
+    else
+        local overview=(plan.mode or job.mode)=='overview'
+        if overview then
+            if plan.outline_entries~=nil then lines[#lines+1]='\n目录 '..tostring(plan.outline_entries)..' 项' end
+            if plan.chapters_total~=nil then lines[#lines+1]='章节首尾范围：'..tostring(plan.chapters_total)..' 章' end
+            lines[#lines+1]='综合请求：预计 '..tostring(plan.requests_total or 0)..' 次'
+        else
+            lines[#lines+1]='\n已取得材料：'..tostring(plan.materials_loaded or 0)..' / '..tostring(plan.materials_total or 0)..' 份'
+            if plan.extract_requests_remaining~=nil and plan.merge_requests_remaining~=nil then
+                lines[#lines+1]='待做：提炼 '..tostring(plan.extract_requests_remaining)..' 次 · 综合 '..tostring(plan.merge_requests_remaining)..' 次'
+            else lines[#lines+1]='分析请求：预计 '..tostring(plan.requests_total or 0)..' 次' end
+        end
+        lines[#lines+1]='已缓存 '..tostring(plan.requests_done or 0)..' 次 · 待做 '..tostring(plan.requests_remaining or 0)..' 次'
+        lines[#lines+1]=overview and '\n自动读取目录、可获取的引言与各章开头和结尾，无需手动输入。\n基于关键片段生成概览，未阅读全文，可能遗漏论证。'
+            or '\n自动读取已取得的书中材料，无需手动输入。'
+        lines[#lines+1]='\n点击开始后才发送给当前 AI。完成部分会保留；暂停停止后续请求，在途请求仍可能计费。'
+    end
     if err or plan.error then lines[#lines+1]='\n当前未完成：'..tostring(err or plan.error) end
-    if not plan.ready then lines[#lines+1]='\n材料或模型检查未通过，暂不发送 AI 请求。' end
+    if not plan.ready then lines[#lines+1]='\n暂不发送 AI 请求。' end
     return table.concat(lines,'\n')
+end
+
+function U.planDetailsText(job,plan,err)
+    local lines={'《'..tostring(job.book or '未命名书籍')..'》','模型：'..tostring(plan.model or '未配置'),
+        '\n'..(plan.coverage_text or job.coverage_text or '材料覆盖情况待确认。')}
+    local function bytes(label,value)
+        if type(value)=='number' then lines[#lines+1]=string.format('%s：约 %.1f KiB（UTF-8 字节）。',label,value/1024) end
+    end
+    if (plan.mode or job.mode)=='overview' then
+        bytes('\n本次所选片段累计文字量',plan.selected_bytes or plan.input_bytes)
+        bytes('原书已取得的累计正文量',plan.source_bytes)
+        bytes('本次请求文字量（含目录与分析指令）',plan.request_bytes)
+        lines[#lines+1]='片段取自目录、可获取的引言与章节首尾；没有逐章分析全部正文，可能遗漏论证和反例。'
+        if plan.intro_complete==false then lines[#lines+1]='引言未确认完整纳入，请结合材料说明阅读概览。' end
+    else
+        bytes('\n原书已取得的累计正文量',plan.source_bytes or plan.input_bytes or job.bytes)
+        lines[#lines+1]='累计正文量是所有已取得章节文字的合计，不是每次请求的输入量。提炼发送对应材料，综合发送已有摘要。'
+    end
+    lines[#lines+1]='上述文字由插件自动读取，无需手动输入。字节数不是 token 数或账单；实际请求还可能含指令、摘要和重复传输。'
+    if plan.sampling_note then lines[#lines+1]='\n材料选取：'..tostring(plan.sampling_note) end
+    lines[#lines+1]='\n逻辑请求：共 '..tostring(plan.requests_total or 0)..' 次 · 已缓存 '..tostring(plan.requests_done or 0)..' 次 · 待做 '..tostring(plan.requests_remaining or 0)..' 次'
+    if plan.extract_requests_total~=nil then lines[#lines+1]='提炼请求：'..tostring(plan.extract_requests_total)..' 次' end
+    if plan.merge_requests_total~=nil then lines[#lines+1]='综合请求：'..tostring(plan.merge_requests_total)..' 次' end
+    if plan.reused_requests~=nil then lines[#lines+1]='已复用旧缓存：'..tostring(plan.reused_requests)..' 次' end
+    if job.requests_attempted~=nil then lines[#lines+1]='本任务已发起逻辑请求：'..tostring(job.requests_attempted)..' 次（含失败尝试）' end
+    if plan.output_tokens_per_request then lines[#lines+1]='每次最大输出：'..tostring(plan.output_tokens_per_request)..' tokens。' end
+    lines[#lines+1]=plan.retry_note or 'Moon 的接口兼容与输出截断处理可能额外重试，因此实际请求数可能多于计划。'
+    lines[#lines+1]='模型价格未确定，不估算金额。暂停停止后续请求，已发送的请求仍可能计费。'
+    if err or plan.error then lines[#lines+1]='\n当前未完成：'..tostring(err or plan.error) end
+    return table.concat(lines,'\n')
+end
+
+function U.planDetails(job,plan,ctx,err,parent)
+    local page
+    local buttons={{text='返回计划',callback=function() page:close() end}}
+    if ctx then buttons[#buttons+1]={text='重新检查材料',callback=function()
+        page:close();if parent then parent:close() end;U.prepare(ctx)
+    end} end
+    page=viewer{title='详细用量与材料说明',text=U.planDetailsText(job,plan,err),buttons=buttons}
+    page:show();return page
 end
 
 function U.plan(job,ctx,err)
     local p=B.plan(job)
     local page
     local buttons={}
-    if p.ready and ((p.requests_remaining or 0)>0 or not job.result) then
+    if p.upgrade_available and type(B.upgrade)=='function' then
+        buttons[#buttons+1]={text='改用片段概览',variant='primary',callback=function()
+            local called,new_job,upgrade_err=pcall(B.upgrade,job,ctx)
+            if not called or not new_job then
+                message('未能转换任务',called and upgrade_err or '转换时发生异常；原任务和缓存仍保留。');return
+            end
+            page:close();U.plan(new_job,ctx)
+        end}
+    elseif p.ready and ((p.requests_remaining or 0)>0 or not job.result) then
         local label=(p.requests_remaining or 0)==0 and '恢复总结' or (p.requests_done or 0)>0 and '继续分析' or '开始分析'
         buttons[#buttons+1]={text=label,variant='primary',callback=function() page:close();U.run(job,ctx) end}
     end
     if job.result then buttons[#buttons+1]={text='查看总结',callback=function() page:close();U.result(job,ctx) end} end
-    if ctx then buttons[#buttons+1]={text='重新检查材料',callback=function() page:close();U.prepare(ctx) end} end
+    if ctx and not p.ready and not p.upgrade_available then buttons[#buttons+1]={text='重新检查材料',callback=function() page:close();U.prepare(ctx) end} end
+    buttons[#buttons+1]={text='详细用量',callback=function() U.planDetails(job,p,ctx,err,page) end}
     buttons[#buttons+1]={text='任务列表',callback=function() page:close();U.library() end}
     page=viewer{title='全书逻辑总结 · 分析计划',text=U.planText(job,p,err),buttons=buttons}
     page:show();return page
@@ -90,7 +150,7 @@ end
 
 function U.run(job,ctx)
     local remaining=B.plan(job).requests_remaining or 0
-    if remaining>0 and not require('ui/network/manager'):isConnected() then toast('请联网后继续；已完成章节仍保留。');return U.plan(job,ctx) end
+    if remaining>0 and not require('ui/network/manager'):isConnected() then toast('请联网后继续；已保存结果和旧任务仍保留。');return U.plan(job,ctx) end
     if remaining>0 and not require('ai').isConfigured() then toast('请先在 Moon 中配置 AI。');return U.plan(job,ctx) end
     local handle,stopped,dialog
     local function pauseFailure(detail)
@@ -109,7 +169,7 @@ function U.run(job,ctx)
         page:show()
     end
     dialog=require('ui.themes.widgets.progress_dialog'):new{
-        title='全书逻辑总结',text='逐章提炼后综合；已完成部分会保存在本机。',dismissable=false,cancel_text='暂停',
+        title='全书逻辑总结',text=job.mode=='overview' and '正在根据目录、引言与章节首尾生成片段概览。' or '正在处理书中材料；已完成部分会保存在本机。',dismissable=false,cancel_text='暂停',
         on_cancel=function()
             stopped=true
             if handle and handle.cancel then
@@ -132,7 +192,7 @@ function U.run(job,ctx)
             return U.plan(completed,ctx,'尚未获得完整总结；完成部分已保留。')
         end)
     end)
-    if not ok then dialog:close();message('分析未完成','任务发生异常。已完成章节仍保留，请从任务列表继续。');return end
+    if not ok then dialog:close();message('分析未完成','任务发生异常。已保存结果和旧任务仍保留，请从任务列表继续。');return end
     handle=value;return handle
 end
 

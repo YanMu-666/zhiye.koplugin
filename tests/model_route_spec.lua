@@ -59,11 +59,11 @@ test('OUTPUT reading budgets distinguish selection and chapter range',function()
         U.analyze(card(kind,'range'));T.eq(last.payload.max_tokens,4500);reply(kind)
     end
 end)
-test('PROMPT author content and relationships without artificial brevity',function()
+test('PROMPT one-page author outline and explicit paragraph contract',function()
     for _,scope in ipairs({'selection','chapter','range'}) do
         local c=card(nil,scope~='selection' and scope or nil);local messages=M.messages(c);local p=messages[1].content
-        yes(p:find('作者说了什么',1,true));yes(p:find('分点',1,true))
-        for _,label in ipairs({'观察','解释','对比','并列','应用承接'}) do yes(p:find(label,1,true)) end
+        yes(p:find('作者说了什么',1,true));yes(p:find('不超过240个汉字',1,true))
+        for _,label in ipairs({'主旨：','观察','解释','比较','并列','场景一：','应用：','前提：','两个换行符'}) do yes(p:find(label,1,true)) end
         for _,old in ipairs({'450 字','700 字','一至三句'}) do no(p:find(old,1,true)) end
         yes(p:find('不把先后顺序当成因果',1,true));yes(p:find('四个字符串字段',1,true))
         yes(messages[2].content:find(c.quote,1,true))

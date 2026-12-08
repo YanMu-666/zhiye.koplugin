@@ -5,7 +5,7 @@
 
 知页把原文、AI 参考和自己的理解放进本地阅读卡。为中文黑白墨水屏设计，提供阅读理解、概念总结与可逐步展开的逻辑图。
 
-**当前版本：0.5.3。需要 KOReader ≥ 2026.07、月读 Moon ≥ 0.8.10。** 这是依赖月读的独立功能扩展，不提供书源或书籍。
+**当前版本：0.5.4。需要 KOReader ≥ 2026.07、月读 Moon ≥ 0.8.10。** 这是依赖月读的独立功能扩展，不提供书源或书籍。
 
 ## 界面与宣传图
 
@@ -36,7 +36,7 @@
 ## 安装
 
 1. 先安装 [KOReader](https://github.com/koreader/koreader) 和 [月读](https://moon.ankio.net/manual/start/install)。
-2. 在 [Releases](https://github.com/YanMu-666/zhiye.koplugin/releases/latest) 下载 **`zhiye.koplugin-v0.5.3.zip`**。GitHub 自动生成的 Source code 压缩包不是安装包。
+2. 在 [Releases](https://github.com/YanMu-666/zhiye.koplugin/releases/latest) 下载 **`zhiye.koplugin-v0.5.4.zip`**。GitHub 自动生成的 Source code 压缩包不是安装包。
 3. 解压后把 `zhiye.koplugin` 整个文件夹放进 KOReader 的 `plugins/`，与 `book.koplugin` 并列，然后重启 KOReader。
 4. 在月读「阅读设置 → 阅读快捷面板」中启用「知页」。也可在 KOReader 主菜单打开「知页 · 阅读卡」，或在月读首页编辑中添加知页组件。
 

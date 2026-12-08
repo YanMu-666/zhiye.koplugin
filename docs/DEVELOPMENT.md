@@ -32,5 +32,3 @@ UI 主要使用月读主题控件；逻辑图采用 KOReader 原生黑白画布�
 ## 数据边界
 
 不修改 Moon 源码或全局 AI 设置。用户数据保存在 KOReader 数据目录下 `zhiye/`，升级只替换 `plugins/zhiye.koplugin/`。不提交 `cards/`、`exports/`、`diagnostics/` 或截图原文。
-
-ZIP 时间采用当前源码提交的 Unix 时间（按 ZIP 精度向下取整到两秒），同一提交重复构建得到相同产物。源码归档或无 Git 环境必须显式提供 `SOURCE_DATE_EPOCH`，可重现该提交的产物；不可跨版本复用同一时间，否则 Moon 0.8.10 的 mtime/size 缓存可能显示旧版本。发布标签固定到已验证的源码提交，后续验收文档提交不移动标签。

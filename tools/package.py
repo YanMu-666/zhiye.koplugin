@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Build a deterministic, single-plugin Moon-compatible release archive."""
-import datetime
 import hashlib
 import os
 import re
@@ -30,30 +29,12 @@ for path in files:
 entries = [(str(p.relative_to(ROOT)), p.read_bytes()) for p in files]
 entries += [("zhiye.koplugin/README.md", (ROOT / "README.md").read_bytes()),
             ("zhiye.koplugin/LICENSE", (ROOT / "LICENSE").read_bytes())]
-# Moon 0.8.10 caches _meta.lua by mtime + size. A fixed timestamp across
-# releases makes same-length version bumps invisible until KOReader restarts.
-# Use the source commit time, not wall-clock build time, to retain reproducibility.
-epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
-if epoch_text is None:
-    result = subprocess.run(["git", "-C", str(ROOT), "show", "-s", "--format=%ct", "HEAD"],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        raise SystemExit("Set SOURCE_DATE_EPOCH when building outside a Git checkout")
-    epoch_text = result.stdout.strip()
-try:
-    stamp = datetime.datetime.fromtimestamp(int(epoch_text), datetime.timezone.utc)
-except (ValueError, OverflowError, OSError):
-    raise SystemExit("Invalid SOURCE_DATE_EPOCH")
-if not 1980 <= stamp.year <= 2107:
-    raise SystemExit("Source timestamp must be within ZIP's 1980-2107 range")
-zip_time = (stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second // 2 * 2)
-
 out = ROOT / "dist"
 out.mkdir(exist_ok=True)
 archive = out / ("zhiye.koplugin-v" + version + ".zip")
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
     for name, data in sorted(entries):
-        entry = zipfile.ZipInfo(name, zip_time)
+        entry = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
         entry.compress_type = zipfile.ZIP_DEFLATED
         entry.external_attr = 0o100644 << 16
         z.writestr(entry, data)

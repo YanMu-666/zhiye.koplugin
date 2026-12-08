@@ -1,7 +1,5 @@
 """Offline substitute for KOReader's native archiver, reading the real ZIP."""
 import sys
-import os
-import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -18,7 +16,5 @@ with zipfile.ZipFile(sys.argv[2]) as archive:
         output = Path(sys.argv[4])
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(archive.read(sys.argv[3]))
-        stamp = time.mktime((*archive.getinfo(sys.argv[3]).date_time, 0, 0, -1))
-        os.utime(output, (stamp, stamp))
     else:
         raise ValueError('unknown operation')

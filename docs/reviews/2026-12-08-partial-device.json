@@ -1,0 +1,30 @@
+{
+  "real_ai_calls": 0,
+  "fixture_callbacks": 6,
+  "generic_first_partial_draft": true,
+  "existing_result_choice": true,
+  "keep_original": true,
+  "save_reopen_audit": true,
+  "complete_clears_marker": true,
+  "history_preserved": true,
+  "cancel_preserved": true,
+  "bad_citation_refused": true,
+  "notes_preserved": true,
+  "private_replay": {
+    "arguments": 3,
+    "omitted": 2,
+    "links": 4,
+    "nodes": 8
+  },
+  "private_result_saved": false,
+  "version": "0.5.3",
+  "candidate": "f676d85fb564320ed6c4fea1129c86fdc83bdc09",
+  "installed_files_match": 16,
+  "lua_files_match": 14,
+  "existing_cards_byte_identical": 8,
+  "partial_canvas_observed": true,
+  "progressive_partial_marker_observed": true,
+  "audit_view_observed": true,
+  "crowded_critical_notice_observed": true,
+  "temporary_files_removed": true
+}

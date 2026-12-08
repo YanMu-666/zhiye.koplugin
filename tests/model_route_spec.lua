@@ -69,6 +69,24 @@ test('PROMPT one-page author outline and explicit paragraph contract',function()
         yes(messages[2].content:find(c.quote,1,true))
     end
 end)
+test('PROMPT compact reasoning keeps concrete support and relation types in every scope',function()
+    for _,scope in ipairs({'selection','chapter','range'}) do
+        local c=card(nil,scope~='selection' and scope or nil);local before=JSON.encode(c)
+        local p=M.messages(c)[1].content
+        local reason=assert(p:match('(reason只选.-)\ntransfer'))
+        for _,expected in ipairs({'3至4个','整体不超过240个汉字','每点不超过65个汉字','完整句','具体论据',
+            '支撑、承接或并列','合并同类论据','关键限定','真实逻辑类型','不为凑步骤虚构因果'}) do yes(reason:find(expected,1,true)) end
+        no(reason:find('400个汉字',1,true));no(reason:find('3至5个',1,true))
+        yes(p:find('claim只保留一条主旨和2至3个关键要点，总计不超过240个汉字',1,true))
+        yes(p:find('可迁移机制：',1,true));yes(p:find('场景一：',1,true));yes(p:find('应用：',1,true));yes(p:find('前提：',1,true))
+        T.eq(JSON.encode(c),before)
+    end
+end)
+test('FIELDS one-page reasoning target does not reject or truncate longer existing answers',function()
+    local reason='1. 观察：'..string.rep('原有说明及限定。',90)..'\n\n2. 并列补充：保留完整旧说明。'
+    local value={claim='主旨',reason=reason,transfer='推广',question='自查'}
+    local parsed=assert(M.analysis(value,true));T.eq(parsed.reason,reason);T.eq(value.reason,reason)
+end)
 test('FIELDS expanded author content and reasoning remain compatible',function()
     local old={claim='旧主张',reason='旧说明',boundary='旧边界',question='旧问题'};yes(M.analysis(old))
     local value={claim=string.rep('甲',3000),reason=string.rep('乙',3000),transfer='推广',question='问题'}

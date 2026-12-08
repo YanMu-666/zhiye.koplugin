@@ -357,6 +357,12 @@ function U.more(c,refresh)
             viewer{title="完整作者说明",html=content.html,text=content.text,css=content.css}:show()
         end})
     end
+    if not c.kind and c.ai and M.trim(c.ai.reason)~="" then
+        items[#items+1]={text="完整论证说明",callback=function()
+            local content=require("zhiye.card_view").fullReasonContent(c)
+            viewer{title="完整论证说明",html=content.html,text=content.text,css=content.css}:show()
+        end}
+    end
     if c.kind~="concepts" then
         table.insert(items,2,{text="我的立场",callback=function() U.stance(c,refresh) end})
     end

@@ -65,19 +65,64 @@ local function opening(s)
     for i=last,160,-1 do
         if all[i]=='。' or all[i]=='！' or all[i]=='？' then last=i;break end
     end
-    return table.concat(all,'',1,last)
+    return table.concat(all,'',1,last)..(last<#all and '…' or '')
 end
 function V.fullAuthorContent(c)
     local value=c.ai and c.ai.claim or ''
     return {html='<html><body><h1>完整作者说明</h1>'..reasoning(value)..'</body></html>',
         text=value,css=V.css}
 end
-V.css=[[body{color:#000;background:#fff;line-height:1.6;} h1{font-size:120%;font-weight:normal;margin:0 0 .4em;} h2{font-size:110%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} h3{font-size:95%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} p{margin:.4em 0 .8em;font-weight:normal;} .meta{font-size:85%;border-bottom:1px solid #000;padding-bottom:.6em;} .source{font-size:90%;border-left:2px solid #000;padding-left:.7em;margin:.7em 0 1em;} .item{margin-bottom:1.2em;} .reading-reason{page-break-before:always;} .preview-note{font-size:85%;} .own{border-top:1px solid #000;padding-top:.6em;}]]
+local function reasonOutline(value)
+    local raw=tostring(value or '')
+    -- Recognize real numbered steps before taking excerpts. Avoid the prose
+    -- formatter's sentence wrapping, which must not invent additional steps.
+    local separated=raw
+    for _,stop in ipairs({'。','；','！','？','\n'}) do
+        separated=separated:gsub('('..stop..')%s*(%d+%.%s+)', '%1\n%2')
+        separated=separated:gsub('('..stop..')%s*(%d+、)', '%1\n%2')
+    end
+    local blocks={}
+    for line in separated:gmatch('[^\r\n]+') do
+        line=line:match('^%s*(.-)%s*$')
+        if line~='' then
+            local numbered=line:match('^%d+%.%s+') or line:match('^%d+、')
+            if numbered or #blocks==0 then blocks[#blocks+1]=line
+            else blocks[#blocks]=blocks[#blocks]..' '..line end
+        end
+    end
+    local excerpt,shortened={},#blocks>4
+    local limit=#chars(raw)<=240 and 240 or 60
+    for i=1,math.min(#blocks,4) do
+        local all=chars(blocks[i]);local ending=math.min(#all,limit)
+        if #all>limit then
+            for j=limit,math.min(24,limit),-1 do
+                if all[j]=='。' or all[j]=='！' or all[j]=='？' or all[j]=='；' then ending=j;break end
+            end
+            shortened=true
+        end
+        local line=table.concat(all,'',1,ending)
+        if ending<#all then line=line..'…' end
+        if not line:match('^%d+%.%s+') and not line:match('^%d+、') then line=i..'. '..line end
+        excerpt[#excerpt+1]=line
+    end
+    return excerpt,shortened
+end
+function V.fullReasonContent(c)
+    local value=c.ai and c.ai.reason or ''
+    return {html='<html><body><h1>完整论证说明</h1>'..reasoning(value)..'</body></html>',text=value,css=V.css}
+end
+V.css=[[body{color:#000;background:#fff;line-height:1.6;} h1{font-size:120%;font-weight:normal;margin:0 0 .4em;} h2{font-size:110%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} h3{font-size:95%;font-weight:normal;margin:1em 0 .4em;page-break-after:avoid;} p{margin:.4em 0 .8em;font-weight:normal;} .meta{font-size:85%;border-bottom:1px solid #000;padding-bottom:.6em;} .source{font-size:90%;border-left:2px solid #000;padding-left:.7em;margin:.7em 0 1em;} .item{margin-bottom:1.2em;} .preview-note{font-size:85%;} .reading-page h1{font-size:100%;margin:0 0 .2em;} .reading-page h2{margin:.5em 0 .3em;} .reading-page .meta{padding-bottom:.3em;} .own{border-top:1px solid #000;padding-top:.6em;}]]
 function V.content(c,view)
+    if not c.kind and view=='author' then
+        local claim=V.content(c,'claim')
+        if not c.ai then return claim end
+        local reason=V.content(c,'reason')
+        return {pages={claim,reason},html=claim.html,text=claim.text..'\n\n'..reason.text,css=V.css}
+    end
     local M=require('zhiye.model')
     -- The omitted view preserves the original single-document API for callers
     -- other than the new reader tabs, including existing concept/graph cards.
-    local split=not c.kind and (view=='author' or view=='transfer')
+    local split=not c.kind and (view=='claim' or view=='reason' or view=='transfer')
     local title,scope=c.book,c.chapter or '选段'
     if split then
         local name=chars(title)
@@ -87,7 +132,7 @@ function V.content(c,view)
         end
     end
     local plain={'《'..title..'》\n'..scope..' · AI 参考'}
-    local out={'<html><body><h1>'..esc(title)..'</h1><div class="meta">'..esc(scope)..' · AI 参考</div>'}
+    local out={'<html><body'..(split and ' class="reading-page"' or '')..'><h1>'..esc(title)..'</h1><div class="meta">'..esc(scope)..' · AI 参考</div>'}
     local partial=M.partialNote(c)
     if partial then out[#out+1]='<h2>部分结果 · 需核对</h2>'..p(partial) end
     local note=M.recoveryNote(c)
@@ -107,27 +152,38 @@ function V.content(c,view)
         out[#out+1]=p(#result.nodes..' 个命题 · '..#result.arguments..' 组推断 · '..#result.links..' 条补充关系')
         out[#out+1]=p('点「查看逻辑图」打开整图。点框查看完整命题与出处，点「关系」核对推断方式。')
     else
-        local sections=view=='author' and {{'作者说了什么','claim'},{'作者怎样说明','reason'}}
+        local sections=view=='claim' and {{'作者说了什么','claim'}}
+            or view=='reason' and {{'作者怎样说明','reason'}}
             or view=='transfer' and {{'逻辑推广 · AI 延伸','transfer'},{'想一想','question'}}
             or {{'作者说了什么','claim'},{'作者怎样说明','reason'},{'逻辑推广 · AI 延伸','transfer'},{'想一想','question'}}
         for _,v in ipairs(sections) do
             local value=result[v[2]] or '尚未生成逻辑推广，可点「再理解」更新。'
             local heading=v[1]
-            local preview=view=='author' and v[2]=='claim' and V.needsAuthorPreview(c)
+            local preview=view=='claim' and v[2]=='claim' and V.needsAuthorPreview(c)
             if preview then value=opening(value);heading=heading..' · 开头预览' end
-            local body=(v[2]=='reason' or v[2]=='transfer' or (view=='author' and v[2]=='claim')) and reasoning(value) or paragraphs(value)
+            local body=(v[2]=='reason' or v[2]=='transfer' or (view=='claim' and v[2]=='claim')) and reasoning(value) or paragraphs(value)
             local section='<h2>'..heading..'</h2>'..body
             if preview then
                 local hint='开头预览；完整内容见「更多 → 完整作者说明」。'
                 section=section..'<p class="preview-note">'..hint..'</p>'
                 value=value..'\n\n'..hint
             end
-            if view=='author' and v[2]=='reason' then section='<div class="reading-reason">'..section..'</div>' end
+            if view=='reason' then
+                local lines,shortened=reasonOutline(value)
+                value=table.concat(lines,'\n\n')
+                section='<h2>'..heading..(shortened and ' · 步骤节选' or '')..'</h2>'
+                for _,line in ipairs(lines) do section=section..p(line) end
+                if shortened then
+                    local hint='按原顺序摘取步骤开头；完整论证见「更多 → 完整论证说明」。'
+                    section=section..'<p class="preview-note">'..hint..'</p>'
+                    value=value..'\n\n'..hint
+                end
+            end
             out[#out+1]=section
             plain[#plain+1]=heading..'\n'..((v[2]=='reason' or v[2]=='transfer') and flowing(value) or value)
         end
     end
-    if view~='author' or c.kind then
+    if (view~='claim' and view~='reason') or c.kind then
         if M.trim(c.thought)~='' then
             out[#out+1]='<div class="own"><h2>我的理解</h2>'..paragraphs(c.thought)..'</div>'
             plain[#plain+1]='我的理解\n'..c.thought

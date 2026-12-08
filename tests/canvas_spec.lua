@@ -137,11 +137,11 @@ end)
 test('C49 reviewer sees selected original and draft separately',function()
  local msgs=X.reviewMessages(original,conflict);A.eq(#msgs,3);yes(msgs[2].content:find(original.quote,1,true));yes(msgs[3].content:find('肯定后件',1,true));yes(msgs[3].content:find('不是正确答案',1,true))
 end)
-test('C50 stronger review model is scoped to official DeepSeek Flash',function()
+test('C50 graph follows Moon model for official and custom endpoints',function()
  local prior=package.loaded['utils.settings'];local cfg={ai_endpoint='https://api.deepseek.com/v1',ai_model='deepseek-flash'}
  package.loaded['utils.settings']={get=function() return cfg end}
  local opts,cb;package.loaded.ai.jsonExtract=function(_,o,f) opts=o;cb=f;return {cancel=function() end} end
- U.analyze(M.copy(original));cb(M.copy(conflict));A.eq(opts.model,'deepseek-v4-pro')
+ U.analyze(M.copy(original));cb(M.copy(conflict));A.is_nil(opts.model)
  cfg.ai_endpoint='https://example.org/v1';U.analyze(M.copy(original));cb(M.copy(conflict));A.is_nil(opts.model)
  package.loaded['utils.settings']=prior
 end)

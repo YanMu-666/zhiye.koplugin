@@ -82,11 +82,7 @@ function U.readerHome(ui)
         {text="阅读理解",icon="description",mandatory="原意与逻辑推广",callback=function() feature(nil) end},
         {text="概念总结",icon="search",mandatory="关键概念与原文出处",callback=function() feature("concepts") end},
         {text="逻辑图",icon="account_tree",mandatory="前提、推断与结论",callback=function() feature("graph") end},
-        {text="查看分析范围",callback=function()
-            local active=scopes[key]
-            if active and active.context.document==ctx.document then viewer{title="分析范围 · "..active.card.chapter,text=M.sourcePreview(active.card)}:show()
-            else U.loadRange(ctx,first,last,function(c) viewer{title="分析范围 · "..c.chapter,text=M.sourcePreview(c)}:show() end) end
-        end},
+        {text="全书逻辑总结",icon="menu_book",mandatory="全书内容、叙述框架与重点结论",callback=function() require("zhiye.book_ui").open(ctx) end},
         {text="我的阅读卡",icon="edit_note",callback=function() U.library() end},
     }}
     list:show();return list
@@ -191,6 +187,7 @@ function U.home(ui)
         buttons = {
             { text = "体验一张卡", callback = function() page:close(); U.demo() end },
             { text = "我的阅读卡", variant = "primary", callback = function() page:close(); U.library() end },
+            { text = "全书总结", callback = function() require("zhiye.book_ui").library() end },
         },
     }
     page:show()
@@ -200,6 +197,7 @@ end
 function U.library(query)
     local cards, damaged = Store.list(query, true)
     local items = {
+        { text = "全书总结与未完成任务", icon = "menu_book", chevron = true, callback = function() require("zhiye.book_ui").library(query) end },
         { text = "搜索原文、书名或想法", icon = "search", callback = function()
             require("ui.themes.widgets.input"):new{ title = "搜索阅读卡", fields = {{ text = query or "", hint = "关键词" }},
                 callback = function(q) U.library(q) end }:show()
@@ -228,7 +226,8 @@ function U.analyze(c, done)
         title = "知页 · " .. (c.kind=="concepts" and "概念总结" or c.kind=="graph" and "逻辑图" or "阅读理解"), text = c.kind=="graph" and "正在根据原文生成逻辑图…" or "正在梳理原意与逻辑推广…", dismissable = false,
         on_cancel = function() cancelled = true; if handle then handle.cancel() end end,
     }
-    local options={max_tokens=c.kind and 4500 or 1800,timeout=#c.quote>120000 and 600 or 120,stream=false}
+    local reading_budget=(c.scope=="chapter" or c.scope=="range") and 6000 or 4000
+    local options={max_tokens=c.kind and 4500 or reading_budget,timeout=#c.quote>120000 and 600 or 120,stream=false}
     local function finish(value,err)
         if cancelled or generations[c]~=generation then return end
         loading:close()
@@ -277,10 +276,6 @@ function U.analyze(c, done)
     local messages
     if c.kind=="graph" then
         messages=require("zhiye.analysis").reviewMessages(c,nil)
-        local cfg=require("utils.settings").get("ai")
-        if cfg and (cfg.ai_endpoint or ''):match('^https://([^/]+)')=='api.deepseek.com' and cfg.ai_model=='deepseek-flash' then
-            options.model='deepseek-v4-pro'
-        end
     else messages=M.messages(c) end
     handle=loading:showWhile(AI.jsonExtract,messages,options,finish)
     return { cancel = function() cancelled = true; if handle then handle.cancel() end; loading:close() end }
@@ -307,6 +302,25 @@ local function generationLabel(c)
 end
 function U.openCard(c)
     drafts[c.id]=c
+    if not c.kind then
+        local page
+        local function refresh()
+            page.buttons=page.readingButtons()
+            page:refreshContent()
+        end
+        local function buttons()
+            local items={}
+            if not c.ai then items[#items+1]={text=generationLabel(c),variant="primary",callback=function() U.analyze(c,refresh) end} end
+            items[#items+1]={text="写想法",callback=function() U.thought(c,refresh) end}
+            items[#items+1]={text="保存",variant=c.ai and "primary" or nil,callback=function() if U.save(c) then toast("已保存到「知页 → 我的阅读卡」") end end}
+            items[#items+1]={text="更多",callback=function() U.more(c,refresh) end}
+            return items
+        end
+        page=require("zhiye.tab_viewer"):new{title="知页 · 阅读理解",views={{id="author",text="读懂作者"},{id="transfer",text="逻辑推广"}},selected="author",
+            content=function(view) return require("zhiye.card_view").content(c,view) end,buttons=buttons()}
+        page.readingButtons=buttons
+        page:show();return page
+    end
     local page
     local function exists() return c.ai or c.analysis end
     local function primary() return exists() and (c.kind=="concepts" and "重新生成" or "我的立场") or generationLabel(c) end
@@ -337,6 +351,9 @@ function U.more(c,refresh)
         {text=(c.scope=="range" or c.scope=="chapter") and "查看范围" or "查看原文",callback=function() viewer{title="原文 · "..(c.chapter or c.book),text=M.sourcePreview(c)}:show() end},
         {text="我的阅读卡",callback=function() U.library() end},
     }
+    if c.kind~="concepts" then
+        table.insert(items,2,{text="我的立场",callback=function() U.stance(c,refresh) end})
+    end
     if c.analysis and c.analysis_partial then
         items[#items+1]={text="未采用的推导",callback=function()
             viewer{title="部分结果 · 未采用的推导",text=M.partialDetails(c)}:show()

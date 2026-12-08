@@ -31,7 +31,7 @@ test("F09 AI is separate from personal thought", function() local c = S.get(card
 test("F10 regeneration retains previous AI", function() local c = S.get(card().id); c.ai.claim = "新版主张"; A.is_true(S.save(c)); local saved = S.get(c.id); A.eq(#saved.ai_history, 1); A.eq(saved.ai_history[1].ai.claim, "主张") end)
 test("F11 repeated save does not duplicate history", function() A.is_true(S.save(S.get(card().id))); A.eq(#S.get(card().id).ai_history, 1) end)
 test("F12 invalid JSON result is rejected", function() A.is_nil(M.analysis("not json")); A.is_nil(M.analysis({ claim = "x" })) end)
-test("F13 missing and excessively long fields rejected", function() local c = M.copy(good); c.reason = " "; A.is_nil(M.analysis(c)); c.reason = string.rep("x", 6001); A.is_nil(M.analysis(c)) end)
+test("F13 missing and excessively long fields rejected", function() local c = M.copy(good); c.reason = " "; A.is_nil(M.analysis(c)); c.reason = string.rep("x", 12001); A.is_nil(M.analysis(c)) end)
 test("F14 malformed stored fields rejected", function() local c = card(); c.ai = { claim = "only" }; A.is_false(M.valid(c)); c.ai = nil; c.updated_at = {}; A.is_false(M.valid(c)) end)
 test("F15 damaged file retained and not overwritten", function()
     local id = string.rep("b", 32); A.is_true(S.atomic(sandbox .. "/cards/" .. id .. ".json", "{broken")); A.is_nil(S.get(id));
@@ -96,15 +96,18 @@ test("F29 edited dictionary query cannot be attributed to original", function()
     A.is_true(a.available(ctx));ctx.text="edited";A.is_false(a.available(ctx));ctx.text="original";ctx.from_highlight=false;A.is_false(a.available(ctx))
 end)
 test("F30 original-text search remains available", function() A.eq(#S.list("不是我的想法"),1) end)
-test("F31 successful analysis puts stance in the primary action", function()
-    package.loaded["ui.themes.widgets.text_viewer"] = { new=function(_, opts)
+test("F31 successful reading keeps dual views and moves stance into more", function()
+    package.loaded["zhiye.tab_viewer"] = { new=function(_, opts)
         opts.show=function() end
-        opts.setContent=function(self, content) self.text=content.text end
+        opts.refreshContent=function(self) local content=self.content(self.selected);self.text=content.text;self.html=content.html end
+        opts:refreshContent()
         return opts
     end }
     local c=card(string.rep("d",32)); local page=U.openCard(c)
     A.eq(page.buttons[1].text,"理解选段");page.buttons[1].callback();deliver(good)
-    A.eq(page.buttons[1].text,"我的立场");A.is_true(page.text:find("AI 参考",1,true))
+    A.eq(page.buttons[1].text,"写想法");A.eq(#page.buttons,3);A.eq(#page.views,2)
+    A.is_true(page.text:find("作者说了什么",1,true));A.is_false(page.text:find("逻辑推广 · AI 延伸",1,true))
+    package.loaded['zhiye.tab_viewer']=nil
 end)
 local C = require("zhiye.chapter")
 test("F32 chapter parser covers first middle and final text without sampling", function()
@@ -156,10 +159,10 @@ test("F43 quoted attributes and compact images are parsed safely", function()
     local t,err,images=C.fromHtml([[<body data-x='</body>'><p title="a > b">开始<img/></p><p>结束</p></body>]])
     A.eq(t,'开始\n结束');A.is_nil(err);A.is_true(images)
 end)
-test("F44 chapter prompt has one unambiguous scope and length", function()
+test("F44 reading prompts keep scope without short artificial word limits", function()
     local c=card();c.scope='chapter';local t=M.messages(c)[1].content
-    A.is_true(t:find('700',1,true));A.is_false(t:find('450',1,true));A.is_false(t:find('选段',1,true));A.is_false(t:find('本段',1,true))
-    c.scope=nil;A.is_true(M.messages(c)[1].content:find('450',1,true))
+    A.is_false(t:find('总计不超过 700',1,true));A.is_false(t:find('450',1,true));A.is_false(t:find('选段',1,true));A.is_false(t:find('本段',1,true))
+    c.scope=nil;A.is_false(M.messages(c)[1].content:find('总计不超过 450',1,true))
 end)
 test("F45 changed chapter text is a new snapshot preserving previous notes", function()
     local c=card(string.rep('e',32));c.scope='chapter';c.thought='旧想法';assert(S.save(c))

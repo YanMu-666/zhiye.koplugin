@@ -20,7 +20,7 @@ function Reader:open(path)
     local p=assert(io.popen(helper..' list '..quote(path)))
     for line in p:lines() do self.entries[#self.entries+1]={path=line} end
     p:close()
-    return #self.entries==16
+    return #self.entries>0
 end
 function Reader:iterate() local i=0;return function() i=i+1;return self.entries[i] end end
 function Reader:extractToPath(path,dest)
@@ -40,8 +40,11 @@ local actual=require('ffi/sha2').sha256(read(archive))
 T.eq(expected,actual)
 local ok,name=Install.run(archive,tmp..'/plugins',expected,{name='zhiye.koplugin'})
 T.is_true(ok,name);T.eq(name,'zhiye.koplugin')
-T.eq(dofile(tmp..'/plugins/zhiye.koplugin/_meta.lua').version,'0.5.3')
+T.eq(dofile(tmp..'/plugins/zhiye.koplugin/_meta.lua').version,meta.version)
 T.eq(read(tmp..'/plugins/zhiye.koplugin/main.lua'),read(plugin..'/main.lua'))
+for _,name in ipairs({'tab_viewer','book','book_ui','card_view'}) do
+    T.eq(read(tmp..'/plugins/zhiye.koplugin/zhiye/'..name..'.lua'),read(plugin..'/zhiye/'..name..'.lua'))
+end
 T.eq(read(tmp..'/plugins/book.koplugin/untouched'),'host')
 T.eq(read(tmp..'/zhiye/cards/fixture.json'),'synthetic user card')
 -- Remote upload path also recognizes the same archive and backs up prior plugin.

@@ -71,8 +71,8 @@ package.loaded.ai={isConfigured=function() return true end,jsonExtract=function(
 local U=require('zhiye.ui')
 local function read(path) local f=assert(io.open(path,'rb'));local s=f:read('*a');f:close();return s end
 local failurepath=sandbox..'/diagnostics/last-generation.json'
-test('V17 single strong model request has original but no candidate draft',function()
- requests=0;local c=card();U.analyze(c);T.eq(requests,1);T.eq(options.model,'deepseek-v4-pro');T.eq(#messages,2)
+test('V17 single configured-model request has original but no candidate draft',function()
+ requests=0;local c=card();U.analyze(c);T.eq(requests,1);T.is_nil(options.model);T.eq(#messages,2)
  yes(messages[2].content:find(c.quote:match('[^\n]+'),1,true));no(messages[2].content:find('候选草稿',1,true));callback(graph());T.eq(requests,1);yes(c.analysis)
 end)
 test('V18 validation failure preserves notes and records exact error',function()
